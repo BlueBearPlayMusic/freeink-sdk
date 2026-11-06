@@ -480,13 +480,15 @@ void Uc8279X4Driver::startBwRefresh(EpdBus& bus, bool fast) {
     // Stock NEVER issues PTIN without a PTL (0x90) window — with PTL unset the
     // DU scans but develops nothing (first field unit: 443 ms DRF, no image).
     // Full-screen window; gate coords carry the 120-gate visible offset.
-    const uint16_t xEnd = _w - 1;
-    const uint16_t yStart = _cfg.gateOffset;
-    const uint16_t yEnd = _cfg.gateOffset + _h - 1;
+    const bool win = _winW > 0;
+    const uint16_t xStart = win ? (_winX & 0xFFF8) : 0;
+    const uint16_t xEnd = win ? _winX + _winW - 1 : _w - 1;
+    const uint16_t yStart = _cfg.gateOffset + (win ? _winY : 0);
+    const uint16_t yEnd = _cfg.gateOffset + (win ? _winY + _winH : _h) - 1;
     bus.cmd(CMD_PARTIAL_IN);
     bus.cmd(CMD_PARTIAL_WINDOW);
-    bus.data(0x00);
-    bus.data(0x00);  // x start, byte-aligned (& 0xF8)
+    bus.data(static_cast<uint8_t>(xStart >> 8));
+    bus.data(static_cast<uint8_t>(xStart & 0xF8));  // x start, byte-aligned (& 0xF8)
     bus.data(static_cast<uint8_t>(xEnd >> 8));
     bus.data(static_cast<uint8_t>(xEnd | 0x07));
     bus.data(static_cast<uint8_t>(yStart >> 8));
@@ -506,6 +508,22 @@ void Uc8279X4Driver::startBwRefresh(EpdBus& bus, bool fast) {
     const unsigned long t0 = millis();
     while (digitalRead(busyPin) == HIGH && millis() - t0 < 50) delay(1);
   }
+}
+
+void Uc8279X4Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, uint16_t x, uint16_t y,
+                                   uint16_t w, uint16_t h, bool turnOff) {
+  if (_redriveAfterGray || _needFullClear || !_oldPlaneValid || _directGrayOnPanel || w == 0 || h == 0 ||
+      x + w > _w || y + h > _h) {
+    display(bus, fb, prev, RefreshMode::Fast, turnOff);
+    return;
+  }
+  _winX = x;
+  _winY = y;
+  _winW = w;
+  _winH = h;
+  displayStart(bus, fb, prev, RefreshMode::Fast, turnOff);
+  _winW = 0;
+  displayFinish(bus, fb);
 }
 
 void Uc8279X4Driver::displayFinish(EpdBus& bus, const uint8_t* fb) {

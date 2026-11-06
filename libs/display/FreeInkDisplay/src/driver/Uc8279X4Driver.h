@@ -76,6 +76,10 @@ class Uc8279X4Driver : public PanelDriver {
   bool displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
   void displayFinish(EpdBus& bus, const uint8_t* fb) override;
   bool supportsAsyncDisplay() const override { return true; }
+  // DU partial limited to a panel rectangle (x byte-aligned). Only pixels inside
+  // it may differ from the last displayed frame; otherwise a plain Fast paint.
+  void displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, uint16_t x, uint16_t y, uint16_t w,
+                     uint16_t h, bool turnOff) override;
 
   void requestResync(uint8_t settlePasses) override;
   void skipInitialResync() override;
@@ -131,6 +135,9 @@ class Uc8279X4Driver : public PanelDriver {
   void runGrayscalePrecondition(EpdBus& bus);
 
   const Uc8279X4Config& _cfg;
+
+  // Partial window for the next Fast refresh (panel coordinates); w == 0 = full screen.
+  uint16_t _winX = 0, _winY = 0, _winW = 0, _winH = 0;
 
   uint16_t _w;      // visible width (800)
   uint16_t _h;      // visible height (480)
