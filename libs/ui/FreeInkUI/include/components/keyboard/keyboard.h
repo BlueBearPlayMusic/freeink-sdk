@@ -551,7 +551,8 @@ void keyboard(Frame<MaxInteractions>& frame, Rect rect, const KeyboardProps& pro
     return props.keyAction;
   };
 
-  int16_t rowHitOverflow = 0;  // set per row: bottomHitOverflow on the last row
+  int16_t rowHitOverflow = 0;  // set per row: bottomHitOverflow on the last row, else half the row gap
+  int16_t rowHitTop = 0;       // set per row: the other half of the gap above (0 on the first row)
   auto drawKey = [&](Rect keyRect, const KeyboardKey& key, int16_t selectedIndex) {
     State state = StateNormal;
     if (props.selectedIndex == selectedIndex) state |= props.inactiveSelection ? StateFocused : StateSelected;
@@ -580,6 +581,7 @@ void keyboard(Frame<MaxInteractions>& frame, Rect rect, const KeyboardProps& pro
     }
     bp.styles = styles;
     bp.minTouchSize = props.minTouchSize;
+    bp.hitPadding.top = rowHitTop;
     bp.hitPadding.bottom = rowHitOverflow;
     bp.radius = props.keyRadius;
     bp.enabled = key.enabled && key.kind != KeyKind::Disabled;
@@ -675,7 +677,10 @@ void keyboard(Frame<MaxInteractions>& frame, Rect rect, const KeyboardProps& pro
   for (uint8_t row = 0; row < props.layout->rowCount; ++row) {
     const KeyboardRow& layoutRow = props.layout->rows[row];
     if (!layoutRow.keys || layoutRow.count == 0) continue;
-    rowHitOverflow = row == props.layout->rowCount - 1 ? props.bottomHitOverflow : 0;
+    // Taps in the gap between rows go to the nearer row's key.
+    rowHitOverflow =
+        row == props.layout->rowCount - 1 ? props.bottomHitOverflow : static_cast<int16_t>(rowGap - rowGap / 2);
+    rowHitTop = row == 0 ? 0 : static_cast<int16_t>(rowGap / 2);
     uint16_t units = static_cast<uint16_t>(layoutRow.insetUnits * 2);
     for (uint8_t col = 0; col < layoutRow.count; ++col) {
       units = static_cast<uint16_t>(units + (layoutRow.keys[col].widthUnits ? layoutRow.keys[col].widthUnits : 1));
