@@ -308,6 +308,7 @@ class InputManager {
   bool isDigitalPressed(int8_t pin) const;
   uint8_t getDigitalState() const;
   void updateConfirmBackHold(unsigned long currentTime);
+  void updateThreeKey(unsigned long currentTime);
   void updateConfirmPowerHold(unsigned long currentTime);
   void updateDigitalTwoButton(unsigned long currentTime);
   void applyStateChange(uint8_t state, unsigned long currentTime);
@@ -373,6 +374,10 @@ class InputManager {
   unsigned long confirmBackPressStart;
   bool confirmBackPhysicalPressed;
   bool confirmBackLongPressActive;
+  // DigitalThreeKey: per side key (0 = input.left, 1 = input.right).
+  unsigned long threeKeyPressStart[2] = {0, 0};
+  bool threeKeyPhysicalPressed[2] = {false, false};
+  bool threeKeyHoldActive[2] = {false, false};
   unsigned long confirmPowerPressStart;
   bool confirmPowerPhysicalPressed;
   bool confirmPowerLongPressActive;
@@ -440,6 +445,7 @@ class InputManager {
   static constexpr int ADC_NO_BUTTON = 3900;
   static constexpr unsigned long DEBOUNCE_DELAY = 5;
   static constexpr unsigned long CONFIRM_BACK_HOLD_MS = 650;
+  static constexpr unsigned long THREE_KEY_HOLD_MS = 450;
   static constexpr unsigned long CONFIRM_POWER_HOLD_MS = 400;
   static constexpr unsigned long TWO_BUTTON_HOLD_MS = 650;
 

@@ -47,6 +47,10 @@ class FreeInkDisplay {
   // default (off). No-op on other panels.
   void setFullRefreshCompletesWaveform(bool enabled);
 
+  // Colour panels: displayWindow() drives only its window on the fast path (see
+  // PanelDriver::setWindowedFastRefresh). No-op on other panels.
+  void setWindowedFastRefresh(bool enabled);
+
   // M5 PaperColor (Spectra-6) accent color planes: 1-bit buffers with the
   // framebuffer's geometry/layout. A set bit recolors that pixel's ink (a
   // 0/black framebuffer bit) to the slot's `colorCode` on complete-waveform

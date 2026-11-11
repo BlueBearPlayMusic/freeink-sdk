@@ -415,6 +415,67 @@ void InputManager::updateConfirmBackHold(const unsigned long currentTime) {
   }
 }
 
+// Three keys standing in for the six Xteink ones (reTerminal E10xx). The confirm key
+// behaves as in updateConfirmBackHold (tap = CONFIRM, hold = BACK). Each side key is
+// LEFT/RIGHT when tapped — the front "menu" keys the UI moves between items with —
+// and UP/DOWN while held past THREE_KEY_HOLD_MS, held for as long as the key is down
+// so list and page navigation keeps its auto-repeat.
+void InputManager::updateThreeKey(const unsigned long currentTime) {
+  const int8_t sidePins[2] = {BoardConfig::ACTIVE.input.left, BoardConfig::ACTIVE.input.right};
+  const uint8_t tapBits[2] = {BTN_LEFT, BTN_RIGHT};
+  const uint8_t holdBits[2] = {BTN_UP, BTN_DOWN};
+
+  uint8_t nextState = 0;
+  uint8_t clicks = 0;
+
+  const bool confirmPressed = isDigitalPressed(BoardConfig::ACTIVE.input.confirm);
+  if (confirmPressed && !confirmBackPhysicalPressed) {
+    confirmBackPhysicalPressed = true;
+    confirmBackLongPressActive = false;
+    confirmBackPressStart = currentTime;
+  }
+  if (confirmPressed && currentTime - confirmBackPressStart >= CONFIRM_BACK_HOLD_MS) {
+    confirmBackLongPressActive = true;
+    nextState |= (1 << BTN_BACK);
+  }
+  if (!confirmPressed && confirmBackPhysicalPressed) {
+    confirmBackPhysicalPressed = false;
+    if (!confirmBackLongPressActive) {
+      clicks |= (1 << BTN_CONFIRM);
+      buttonPressStart = confirmBackPressStart;
+      buttonPressFinish = currentTime;
+    }
+    confirmBackLongPressActive = false;
+  }
+
+  for (uint8_t i = 0; i < 2; i++) {
+    const bool pressed = isDigitalPressed(sidePins[i]);
+    if (pressed && !threeKeyPhysicalPressed[i]) {
+      threeKeyPhysicalPressed[i] = true;
+      threeKeyHoldActive[i] = false;
+      threeKeyPressStart[i] = currentTime;
+    }
+    if (pressed && currentTime - threeKeyPressStart[i] >= THREE_KEY_HOLD_MS) {
+      threeKeyHoldActive[i] = true;
+      nextState |= (1 << holdBits[i]);
+    }
+    if (!pressed && threeKeyPhysicalPressed[i]) {
+      threeKeyPhysicalPressed[i] = false;
+      if (!threeKeyHoldActive[i]) {
+        clicks |= (1 << tapBits[i]);
+        buttonPressStart = threeKeyPressStart[i];
+        buttonPressFinish = currentTime;
+      }
+      threeKeyHoldActive[i] = false;
+    }
+  }
+
+  applyStateChange(nextState, currentTime);
+  // A tap is a press and release in the same frame, like the confirm click above.
+  pressedEvents |= clicks;
+  releasedEvents |= clicks;
+}
+
 void InputManager::updateConfirmPowerHold(const unsigned long currentTime) {
   const int8_t sharedPin =
       BoardConfig::ACTIVE.input.confirm >= 0 ? BoardConfig::ACTIVE.input.confirm : BoardConfig::ACTIVE.input.power;
@@ -530,6 +591,10 @@ void InputManager::update() {
 
   if (BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::DigitalConfirmBackHold) {
     updateConfirmBackHold(currentTime);
+    return;
+  }
+  if (BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::DigitalThreeKey) {
+    updateThreeKey(currentTime);
     return;
   }
   if (BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::DigitalConfirmPowerHold) {

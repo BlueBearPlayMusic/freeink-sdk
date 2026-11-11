@@ -229,6 +229,9 @@ class PanelDriver {
   // domains alive across adjacent waveforms can shut them down here.
   virtual void controllerIdle(EpdBus& bus) { (void)bus; }
   virtual void requestCompleteWaveformNextRefresh() {}
+  // Colour panels: let displayWindow() drive only its window on the fast (interrupted)
+  // path instead of refreshing the whole panel. Off by default.
+  virtual void setWindowedFastRefresh(bool enabled) { (void)enabled; }
   // Standing-image policy (ED2208): when enabled, RefreshMode::Full always
   // runs the panel's complete OTP waveform (~15 s, DC-balanced, true white,
   // full color) instead of an interrupted full-panel pass. Lets a consumer

@@ -513,6 +513,14 @@ uint16_t BatteryMonitor::readMillivolts() const {
     delay(5);
     mv = analogReadMilliVolts(_adcPin);
     digitalWrite(ce, activeHigh ? HIGH : LOW);  // resume charging
+  } else if (const int8_t en = BoardConfig::ACTIVE.batteryAdcEnable; en >= 0) {
+    // Divider switched in only for the read (reTerminal E1002). Seeed and Zephyr
+    // both settle 10 ms before sampling; earlier reads come back low.
+    pinMode(en, OUTPUT);
+    digitalWrite(en, HIGH);
+    delay(10);
+    mv = analogReadMilliVolts(_adcPin);
+    digitalWrite(en, LOW);
   } else {
     mv = analogReadMilliVolts(_adcPin);
   }

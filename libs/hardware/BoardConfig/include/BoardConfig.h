@@ -78,14 +78,23 @@
 #ifndef FREEINK_DEVICE_WS397
 #define FREEINK_DEVICE_WS397 0
 #endif
+#ifndef FREEINK_DEVICE_E1001
+#define FREEINK_DEVICE_E1001 0
+#endif
+#ifndef FREEINK_DEVICE_E1002
+#define FREEINK_DEVICE_E1002 0
+#endif
+// Seeed reTerminal E10xx: E1001 (7.5" B/W UC8179) and E1002 (7.3" Spectra 6 ED2208)
+// share one ESP32-S3 board; only the panel differs.
+#define FREEINK_DEVICE_RETERMINAL (FREEINK_DEVICE_E1001 || FREEINK_DEVICE_E1002)
 
 // --- 2) Coherence: exactly one MCU family, at least one device ---------------
 #if !(FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_M5 || \
       FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER ||               \
       FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 ||         \
-      FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397)
+      FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_RETERMINAL)
 #error \
-    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, DELINK, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397) in your build env — see platformio.sample.ini."
+    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, DELINK, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397, E1001, E1002) in your build env — see platformio.sample.ini."
 #endif
 // Each device belongs to one MCU family; a binary targets exactly one. X3/X4 are
 // ESP32-C3; M5 PaperColor/Murphy/de-link/LilyGo are ESP32-S3; M5Paper v1.1 is the
@@ -96,7 +105,8 @@
 #define FREEINK_MCU_S3                                                                                    \
   (FREEINK_DEVICE_M5 || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO ||        \
    FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO ||  \
-   FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_WS397)
+   FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_WS397 ||  \
+   FREEINK_DEVICE_RETERMINAL)
 #define FREEINK_MCU_ESP32 (FREEINK_DEVICE_M5PAPER)
 #if (FREEINK_MCU_C3 + FREEINK_MCU_C61 + FREEINK_MCU_S3 + FREEINK_MCU_ESP32) != 1
 #error \
@@ -146,6 +156,14 @@
 #define FREEINK_DRIVER_UC8179 0
 #define FREEINK_DRIVER_UC8279_X4 0
 #endif
+// reTerminal E1001: the same UC8179 silicon on GDEW075T7 glass, driven the way
+// Seeed's own library drives it (Seeed_GFX TFT_Drivers/UC8179_*), not with the X4
+// Pro's OTP tricks, which draw this glass washed out.
+#if FREEINK_DEVICE_E1001
+#define FREEINK_DRIVER_UC8179_E1001 1
+#else
+#define FREEINK_DRIVER_UC8179_E1001 0
+#endif
 // M5 PaperColor has two interchangeable display backends: the fast hand-rolled
 // ED2208 driver (default), or M5's official M5GFX/M5Unified path (opt in with
 // -DFREEINK_M5_OFFICIAL=1, which pulls the M5 libraries — see platformio.sample).
@@ -158,6 +176,14 @@
 #else
 #define FREEINK_DRIVER_ED2208 0
 #define FREEINK_DRIVER_M5_OFFICIAL 0
+#endif
+// reTerminal E1002: the same ED2208 controller on a 7.3" 800x480 EL073TF1 glass,
+// with its own init (Zephyr ed2208-gca / Seeed_GFX), native landscape scan and
+// plain-GPIO power, so it is a separate driver from the PaperColor's.
+#if FREEINK_DEVICE_E1002
+#define FREEINK_DRIVER_ED2208_E1002 1
+#else
+#define FREEINK_DRIVER_ED2208_E1002 0
 #endif
 #if FREEINK_DEVICE_MURPHY
 #define FREEINK_DRIVER_UC8253_MURPHY 1
@@ -279,7 +305,7 @@
    FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_WS397)
 #endif
 #ifndef FREEINK_CAP_COLOR
-#define FREEINK_CAP_COLOR (FREEINK_DEVICE_M5)
+#define FREEINK_CAP_COLOR (FREEINK_DEVICE_M5 || FREEINK_DEVICE_E1002)
 #endif
 #ifndef FREEINK_CAP_AUDIO
 #define FREEINK_CAP_AUDIO (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5)
@@ -288,7 +314,7 @@
 // Sticky has a PDM mic but no output codec. The Microphone lib compiles its
 // i2s_pdm RX path only when this is set; otherwise it links stub bodies.
 #ifndef FREEINK_CAP_MIC
-#define FREEINK_CAP_MIC (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO)
+#define FREEINK_CAP_MIC (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_RETERMINAL)
 #endif
 // On-board I2C sensors. Each lib (Rtc / EnvironmentSensor / Imu) compiles its
 // I2C driver only when its flag is set; otherwise it links stub bodies.
@@ -296,10 +322,10 @@
 #define FREEINK_CAP_RTC                                                                             \
   (FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || \
    FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_EEGO_A4 || \
-   FREEINK_DEVICE_WS397)
+   FREEINK_DEVICE_WS397 || FREEINK_DEVICE_RETERMINAL)
 #endif
 #ifndef FREEINK_CAP_TEMP_HUMIDITY
-#define FREEINK_CAP_TEMP_HUMIDITY (FREEINK_DEVICE_STICKY)
+#define FREEINK_CAP_TEMP_HUMIDITY (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_RETERMINAL)
 #endif
 #ifndef FREEINK_CAP_IMU
 #define FREEINK_CAP_IMU \
@@ -311,7 +337,8 @@
 // WAV/codec output.
 #ifndef FREEINK_CAP_BUZZER
 #define FREEINK_CAP_BUZZER \
-  (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3)
+  (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || \
+   FREEINK_DEVICE_RETERMINAL)
 #endif
 #ifndef FREEINK_CAP_LED
 #define FREEINK_CAP_LED (FREEINK_DEVICE_M5 || FREEINK_DEVICE_PAPERMONO)
@@ -354,7 +381,7 @@
 #ifndef FREEINK_LOG_TRANSPORT
 #if FREEINK_DEVICE_LILYGO
 #define FREEINK_LOG_TRANSPORT FREEINK_LOG_TRANSPORT_USB_CDC_WRITE
-#elif FREEINK_DEVICE_STICKY
+#elif FREEINK_DEVICE_STICKY || FREEINK_DEVICE_RETERMINAL
 #define FREEINK_LOG_TRANSPORT FREEINK_LOG_TRANSPORT_ROM_PRINTF
 #else
 #define FREEINK_LOG_TRANSPORT FREEINK_LOG_TRANSPORT_SERIAL
@@ -363,8 +390,9 @@
 
 // Bidirectional serial transport exposed by the board's physical USB-C port.
 // Most boards route it through Arduino's selected Serial implementation, while
-// Sticky's on-board WCH bridge is wired to UART0 instead of native USB CDC.
-#if FREEINK_DEVICE_STICKY
+// Sticky's and the reTerminal E10xx's on-board WCH bridge is wired to UART0
+// instead of native USB CDC.
+#if FREEINK_DEVICE_STICKY || FREEINK_DEVICE_RETERMINAL
 #define FREEINK_SERIAL_HAS_TX_TIMEOUT 0
 #else
 #define FREEINK_SERIAL_HAS_TX_TIMEOUT (ARDUINO_USB_CDC_ON_BOOT)
@@ -372,7 +400,7 @@
 
 namespace BoardConfig {
 
-#if FREEINK_DEVICE_STICKY
+#if FREEINK_DEVICE_STICKY || FREEINK_DEVICE_RETERMINAL
 inline HardwareSerial& serialTransport() { return Serial0; }
 #else
 inline auto& serialTransport() { return Serial; }
@@ -400,6 +428,8 @@ enum class Board : uint8_t {
   EegoA4,     // EEGO Reader A4: ESP32-S3, UC8279C 768x552 SPI panel, GSLX680 touch, PCF8563 RTC
   OnePage,    // OnePage: ESP32-C61, SSD1677 800x480 SPI panel, 4-key ADC ladder + 3 side keys
   WsEpaper397,  // Waveshare ESP32-S3-ePaper-3.97: SSD1677 800x480, 3 keys + BOOT, AXP2101 PMIC
+  ReTerminalE1001,  // Seeed reTerminal E1001: ESP32-S3, UC8179 7.5" B/W 800x480 (GDEW075T7), 3 keys
+  ReTerminalE1002,  // Seeed reTerminal E1002: ESP32-S3, ED2208 7.3" Spectra 6 800x480, 3 keys
 };
 
 // How the board reports button presses.
@@ -411,6 +441,7 @@ enum class InputStyle : uint8_t {
   DigitalFiveKey,           // 3 physical GPIO keys + synthesized events (Murphy M3)
   DigitalTwoButton,         // short up/down; holds synthesize back/confirm/power
   OnePageAdcLadder,         // OnePage: 4 front keys on GPIO4 ADC ladder + 3 side GPIO keys
+  DigitalThreeKey,          // confirm key (hold = back) + two keys: tap = left/right, hold = up/down
 };
 
 // Panel controller silicon. Drivers are selected from this at begin().
@@ -765,6 +796,10 @@ struct BoardProfile {
   // I2C frontlight (LM3630A). Defaulted so existing profiles need no change;
   // a board with one sets it (EEGO A4).
   I2cFrontlightConfig i2cFrontlight = NO_I2C_FRONTLIGHT;
+  // Active-high switch that connects the battery divider to batteryAdc only while
+  // a reading is taken (reTerminal E1002's GPIO21), so the divider does not drain
+  // the cell between reads. Defaulted so existing profiles need no change.
+  int8_t batteryAdcEnable = PIN_UNASSIGNED;
 };
 
 constexpr TouchConfig NO_TOUCH = {TouchController::None,
@@ -1570,6 +1605,95 @@ constexpr BoardProfile WS_EPAPER_397 = {
     // The SHTC3 (0x70) has no EnvironmentSensor backend yet, so it stays 0.
     {41, 42, 400000, 0x51, 0, 0x6B, 0, RtcType::Pcf85063, ImuType::Qmi8658}};
 
+// --- Seeed reTerminal E1001 / E1002 — ESP32-S3, 800x480 SPI panel -----------
+// One board, two panels: E1001 a 7.5" B/W GDEW075T7 (UC8179), E1002 a 7.3"
+// Spectra 6 EL073TF1 (ED2208). Pins from Zephyr's board files
+// (boards/seeed/reterminal_e1001, _e1002), cross-checked against Seeed_GFX
+// Setup520/521 and Seeed's ESPHome/Arduino cookbooks. 32 MB flash, 8 MB octal
+// PSRAM; USB-C is a CH340 bridge on UART0 (no native USB).
+//
+// Display and microSD share SPI2 (SCK7 MOSI9 MISO8): panel CS10, SD CS14. SD
+// power is GPIO16 (active high), card detect GPIO15 (unused by SDCardManager).
+// Three top keys, all active-low with pull-ups, read as InputStyle::DigitalThreeKey:
+// GPIO3 (green "refresh") is confirm, held for back; GPIO5/GPIO4 (left/right white
+// keys, per Seeed's ESPHome labels — Zephyr names them the other way round) are
+// left/right when tapped and up/down while held, so the three keys reach the six
+// Xteink buttons. GPIO3 doubles as the wake key (there is no power key: the rear
+// slide switch cuts the battery).
+// Battery: 10k/10k divider on GPIO1, connected only while GPIO21 is high.
+// System I2C (SDA19/SCL20): PCF8563 RTC 0x51, SHT40 0x44. The SY6974B charger
+// sits alone on SDA39/SCL40 and is left at its power-on defaults.
+// PDM mic: CLK GPIO42, DATA GPIO41, power GPIO38. Passive buzzer on GPIO45;
+// the green status LED (GPIO6, active low) is a plain GPIO, not an RGB strip.
+constexpr AudioConfig RETERMINAL_AUDIO = {AudioOutput::None,    PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
+                                     PIN_UNASSIGNED,       PIN_UNASSIGNED, true,           PIN_UNASSIGNED,
+                                     PIN_UNASSIGNED,       PIN_UNASSIGNED, 0,              45};
+constexpr BoardProfile RETERMINAL_E1002 = {
+    Board::ReTerminalE1002,
+    "reterminal_e1002",
+    InputStyle::DigitalThreeKey,
+    DisplayController::ED2208,
+    800,
+    480,
+    {7, 9, 10, 11, 12, 13, PIN_UNASSIGNED},
+    0,  // displaySpiHz: 0 -> ED2208 E1002 driver default (4 MHz, as Zephyr)
+    // SCLK/MOSI follow the display bus; MISO8 is SD-only. Zephyr clocks SD at 20 MHz.
+    {PIN_UNASSIGNED, 8, PIN_UNASSIGNED, 14, 16, false, 20000000},
+    {3, 3, 5, 4, PIN_UNASSIGNED, PIN_UNASSIGNED, 3, false},
+    1,               // batteryAdc
+    PIN_UNASSIGNED,  // batteryChargeStatus: the SY6974B reports it over I2C only
+    2.0f,
+    PIN_UNASSIGNED,  // usbDetect
+    NO_TOUCH,
+    NO_FRONTLIGHT,
+    RETERMINAL_AUDIO,
+    NO_LEDS,
+    NO_FLIP,
+    NO_SDMMC,
+    NO_GAUGE,
+    {MicInput::Pdm, 42, 41, 38, true},
+    {19, 20, 400000, 0x51, 0x44, 0, 0, RtcType::Pcf8563, ImuType::None},
+    1.0f,
+    {},
+    0,
+    {},
+    false,
+    NO_I2C_FRONTLIGHT,
+    21};  // batteryAdcEnable
+// E1001: the same board with the UC8179 glass (GDEW075T7, a true 800x480 panel).
+// It has its own driver, Uc8179E1001Driver, following Seeed_GFX.
+constexpr BoardProfile RETERMINAL_E1001 = {
+    Board::ReTerminalE1001,
+    "reterminal_e1001",
+    InputStyle::DigitalThreeKey,
+    DisplayController::UC8179,
+    800,
+    480,
+    {7, 9, 10, 11, 12, 13, PIN_UNASSIGNED},
+    10000000,  // displaySpiHz: Seeed_GFX's SPI_FREQUENCY for its e-paper panels
+    {PIN_UNASSIGNED, 8, PIN_UNASSIGNED, 14, 16, false, 20000000},
+    {3, 3, 5, 4, PIN_UNASSIGNED, PIN_UNASSIGNED, 3, false},
+    1,               // batteryAdc
+    PIN_UNASSIGNED,  // batteryChargeStatus: the SY6974B reports it over I2C only
+    2.0f,
+    PIN_UNASSIGNED,  // usbDetect
+    NO_TOUCH,
+    NO_FRONTLIGHT,
+    RETERMINAL_AUDIO,
+    NO_LEDS,
+    NO_FLIP,
+    NO_SDMMC,
+    NO_GAUGE,
+    {MicInput::Pdm, 42, 41, 38, true},
+    {19, 20, 400000, 0x51, 0x44, 0, 0, RtcType::Pcf8563, ImuType::None},
+    1.0f,
+    {},
+    0,
+    {},
+    false,
+    NO_I2C_FRONTLIGHT,
+    21};  // batteryAdcEnable
+
 // --- Xteink X4 Pro — ESP32-S3, 800x480 EPD + GT911 touch + warm/cold frontlight ---
 // Recovered from the OEM flash dump (x4pro_flash_dump.bin); full evidence and confidence
 // levels in docs/xteink-x4pro-support.md. This is a DISTINCT device from the C3
@@ -1852,12 +1976,18 @@ constexpr uint32_t MAX_FRAMEBUFFER_BYTES = cmax(
                         FREEINK_DEVICE_MURPHY_M4 ? panelBytes(MURPHY_M4) : 0u),
                    cmax(cmax(FREEINK_DEVICE_EEGO_A4 ? panelBytes(EEGO_A4) : 0u,
                              FREEINK_DEVICE_ONEPAGE ? panelBytes(ONEPAGE) : 0u),
-                        FREEINK_DEVICE_WS397 ? panelBytes(WS_EPAPER_397) : 0u)))));
+                        cmax(FREEINK_DEVICE_WS397 ? panelBytes(WS_EPAPER_397) : 0u,
+                             cmax(FREEINK_DEVICE_E1001 ? panelBytes(RETERMINAL_E1001) : 0u,
+                                  FREEINK_DEVICE_E1002 ? panelBytes(RETERMINAL_E1002) : 0u)))))));
 
 // Compile-time default device — the profile ACTIVE starts as. With a single
 // device in the build this is the only device; with several same-MCU devices it
 // is the boot default until the consumer calls selectDevice().
-#if FREEINK_DEVICE_WS397
+#if FREEINK_DEVICE_E1001
+constexpr BoardProfile DEFAULT_DEVICE = RETERMINAL_E1001;
+#elif FREEINK_DEVICE_E1002
+constexpr BoardProfile DEFAULT_DEVICE = RETERMINAL_E1002;
+#elif FREEINK_DEVICE_WS397
 constexpr BoardProfile DEFAULT_DEVICE = WS_EPAPER_397;
 #elif FREEINK_DEVICE_ONEPAGE
 constexpr BoardProfile DEFAULT_DEVICE = ONEPAGE;
@@ -1987,6 +2117,16 @@ inline bool selectDevice(Board which) {
       ACTIVE = WS_EPAPER_397;
       break;
 #endif
+#if FREEINK_DEVICE_E1001
+    case Board::ReTerminalE1001:
+      ACTIVE = RETERMINAL_E1001;
+      break;
+#endif
+#if FREEINK_DEVICE_E1002
+    case Board::ReTerminalE1002:
+      ACTIVE = RETERMINAL_E1002;
+      break;
+#endif
     default:
       return false;
   }
@@ -2010,6 +2150,8 @@ inline bool isPaperMono() { return ACTIVE.board == Board::PaperMono; }
 inline bool isEegoA4() { return ACTIVE.board == Board::EegoA4; }
 inline bool isOnePage() { return ACTIVE.board == Board::OnePage; }
 inline bool isWsEpaper397() { return ACTIVE.board == Board::WsEpaper397; }
+inline bool isReTerminalE1001() { return ACTIVE.board == Board::ReTerminalE1001; }
+inline bool isReTerminalE1002() { return ACTIVE.board == Board::ReTerminalE1002; }
 inline bool hasTouch() { return ACTIVE.touch.controller != TouchController::None; }
 inline bool hasHomeKey() { return ACTIVE.touch.hasHomeKey; }
 inline bool hasPwmFrontlight() { return ACTIVE.frontlight.gpio != PIN_UNASSIGNED || ACTIVE.frontlight.viaPm1Pwm; }

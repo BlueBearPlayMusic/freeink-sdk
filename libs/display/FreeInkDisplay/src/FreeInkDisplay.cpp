@@ -41,6 +41,12 @@
 #if FREEINK_DRIVER_ED2208
 #include "driver/Ed2208M5Driver.h"
 #endif
+#if FREEINK_DRIVER_ED2208_E1002
+#include "driver/Ed2208E1002Driver.h"
+#endif
+#if FREEINK_DRIVER_UC8179_E1001
+#include "driver/Uc8179E1001Driver.h"
+#endif
 #if FREEINK_DRIVER_M5_OFFICIAL
 #include "driver/M5OfficialDriver.h"
 #endif
@@ -145,6 +151,16 @@ void FreeInkDisplay::selectDriver() {
 #endif
     case PanelSel::X4:
     default:
+#if FREEINK_DRIVER_ED2208_E1002
+      // reTerminal E1002: the only panel in its build, native 800x480 geometry.
+      _driver = &ed2208E1002Driver();
+      break;
+#endif
+#if FREEINK_DRIVER_UC8179_E1001
+      // reTerminal E1001: the only panel in its build (Seeed_GFX sequences).
+      _driver = &uc8179E1001Driver();
+      break;
+#endif
 #if FREEINK_DRIVER_UC8179
       // Newer X4 / X4 Pro batches swap the SSD1677 for an UltraChip part.
       // Which silicon a unit carries is decided before begin() by the boot-time
@@ -1009,6 +1025,10 @@ void FreeInkDisplay::requestCompleteWaveformNextRefresh() {
 
 void FreeInkDisplay::setFullRefreshCompletesWaveform(bool enabled) {
   if (_driver) _driver->setFullRefreshCompletesWaveform(enabled);
+}
+
+void FreeInkDisplay::setWindowedFastRefresh(bool enabled) {
+  if (_driver) _driver->setWindowedFastRefresh(enabled);
 }
 
 void FreeInkDisplay::setAccentPlaneSlot(uint8_t slot, const uint8_t* plane, uint8_t colorCode) {
