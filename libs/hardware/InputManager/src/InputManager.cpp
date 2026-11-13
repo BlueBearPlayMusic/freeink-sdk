@@ -574,7 +574,21 @@ void InputManager::updateDigitalTwoButton(const unsigned long currentTime) {
   if (pressedEvents & (1u << BTN_POWER)) powerButtonPressStart = twoButtonPressStart;
 }
 
+void InputManager::injectTap(const uint8_t buttonIndex) {
+  if (buttonIndex < 8) injectedTaps |= static_cast<uint8_t>(1 << buttonIndex);
+}
+
 void InputManager::update() {
+  updateHardware();
+  if (injectedTaps == 0) return;
+  // A remote tap: pressed and released within this one update, held for no time.
+  pressedEvents |= injectedTaps;
+  releasedEvents |= injectedTaps;
+  buttonPressStart = buttonPressFinish = millis();
+  injectedTaps = 0;
+}
+
+void InputManager::updateHardware() {
   const unsigned long currentTime = millis();
 
   pressedEvents = 0;

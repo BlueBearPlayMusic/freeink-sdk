@@ -234,12 +234,15 @@ void Ed2208E1002Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* p
   if (!fb) return;
 
   if (_fullCompletes && mode == RefreshMode::Full) _completeNextRefresh = true;
-  const bool complete = _completeNextRefresh;
+  const bool requested = _completeNextRefresh;
   _completeNextRefresh = false;
+  // Every refresh runs the complete waveform: on this glass a waveform cut at any point
+  // (0.3-13 s tried) leaves no readable image.
+  const bool complete = true;
 
   // Identical frame on a fast path: nothing to do. Full refreshes always run,
   // since they are how ghosting and DC bias get cleared.
-  if (mode != RefreshMode::Full && !complete && _lastFrameValid) {
+  if (mode != RefreshMode::Full && !requested && _lastFrameValid) {
     const uint8_t* last = _prevFrame != nullptr ? _prevFrame : prev;
     if (last != nullptr && memcmp(last, fb, BUFFER_SIZE) == 0) {
       if (turnOff) deepSleep(bus);
@@ -260,11 +263,8 @@ void Ed2208E1002Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* p
 void Ed2208E1002Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, const uint16_t x,
                                       const uint16_t y, const uint16_t w, const uint16_t h, const bool turnOff) {
   if (!fb) return;
-  const bool complete = _completeNextRefresh;
-  if (!complete && !_windowedFast) {
-    display(bus, fb, prev, RefreshMode::Fast, turnOff);
-    return;
-  }
+  // Complete waveforms only, as in display().
+  const bool complete = true;
   _completeNextRefresh = false;
   if (x >= WIDTH || y >= HEIGHT || w == 0 || h == 0) return;
   // The controller addresses columns in bytes: widen the window to whole bytes.

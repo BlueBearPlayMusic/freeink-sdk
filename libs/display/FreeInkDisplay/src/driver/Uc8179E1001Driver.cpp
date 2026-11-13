@@ -96,8 +96,8 @@ void Uc8179E1001Driver::initFull(EpdBus& bus) {
   bus.rawData(HEIGHT & 0xFF);
   bus.rawCmd(0x15);  // DUSPI: single SPI
   bus.rawData(0x00);
-  bus.rawCmd(0x50);  // CDI
-  bus.rawData(0x10);
+  bus.rawCmd(0x50);  // CDI: DDX=01, the partial path's data polarity (with 00 the glass shows a negative)
+  bus.rawData(0x11);
   bus.rawData(0x07);
   bus.rawCmd(0x60);  // TCON
   bus.rawData(0x22);

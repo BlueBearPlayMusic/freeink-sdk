@@ -11,10 +11,10 @@
 // Refresh model, as on the PaperColor: a complete OTP waveform is the only
 // charge-neutral, true-color refresh (~20 s on this glass), so Full refreshes
 // run it when setFullRefreshCompletesWaveform() / requestCompleteWaveform...()
-// ask for it, and Half/Fast refreshes cut the waveform short after a tunable
-// delay (setFastRefreshCutoffMs) for a fast monochrome image. Accent color
-// planes only render on complete waveforms; on interrupted ones they show as
-// plain ink. Consumers must schedule a complete waveform now and then to keep
+// ask for it. The PaperColor's Half/Fast refreshes cut the waveform short for a
+// fast monochrome image; on this glass no cut point leaves a readable image, so
+// every refresh here runs the complete waveform and the interrupted path is
+// unused. Consumers must schedule a complete waveform now and then to keep
 // the panel DC-balanced (see Ed2208M5Driver.h).
 //
 // Selection: only linked when FREEINK_DRIVER_ED2208_E1002 (FREEINK_DEVICE_E1002).

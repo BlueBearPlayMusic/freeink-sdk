@@ -25,6 +25,10 @@ class InputManager {
   // Call regularly from the main loop to update button and touch edge state.
   void update();
 
+  // A tap of [buttonIndex] (BTN_*) from elsewhere (a phone remote): the next update()
+  // reports it pressed and released. Call from the task that runs update().
+  void injectTap(uint8_t buttonIndex);
+
   // Level state from the last update().
   bool isPressed(uint8_t buttonIndex) const;
 
@@ -364,8 +368,11 @@ class InputManager {
 
   uint8_t currentState;
   uint8_t lastState;
+  void updateHardware();
+
   uint8_t pressedEvents;
   uint8_t releasedEvents;
+  uint8_t injectedTaps = 0;
   unsigned long lastDebounceTime;
   unsigned long buttonPressStart;
   unsigned long buttonPressFinish;
