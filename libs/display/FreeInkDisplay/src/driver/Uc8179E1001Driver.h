@@ -14,13 +14,15 @@
 //   Fast:        GxEPD2_750_T7's partial update (PSR 3F, VDCS 26, CDI 39 07 and
 //                its balanced-charge LUTs 0x20-0x25) in a whole-panel window,
 //                OLD = the previous frame. Seeed's own OTP partial (TSSET 6E)
-//                never drives black back to white, so screens piled up. Large
-//                changes (over 4% of the pixels) and every 10th fast refresh run
-//                Full: the short waveform can neither erase nor lay down a big
-//                solid image.
+//                never drives black back to white, so screens piled up. Changes
+//                with much solid black (pictures, logos) and every 10th fast
+//                refresh run Full: the short waveform can neither erase nor lay
+//                down a big solid image. Text pages, however dense, stay partial.
 //
-// B/W only: Seeed's 4-gray mode needs its own LUT upload and is not wired up, so
-// grayscaleCapabilities() reports none and the reader draws plain B/W text.
+// Text antialiasing: the reader's Overlay masks, applied over the B/W page by a short
+// register-LUT pass that lightens its antialiased pixels (all black in the page) to light
+// or dark gray; no flash. Seeed's own 4-gray mode is an absolute full refresh, a flash
+// on every page, so it is not used.
 // The controller is reset and re-initialised before every refresh (as Seeed's
 // EPD_WAKEUP does) and powered off after it, so no register state is carried.
 //
@@ -41,10 +43,10 @@ class Uc8179E1001Driver : public PanelDriver {
   void begin(EpdBus& bus) override;
   void deepSleep(EpdBus& bus) override;
   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
-  // No grayscale (grayscaleCapabilities() reports none): PanelDriver's fallback
-  // would display the framebuffer, which during a gray pass holds a gray mask,
-  // not the page. Leave the B/W page on the panel instead.
-  void displayGray(EpdBus&, const uint8_t*, bool, const unsigned char*, bool) override {}
+  GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode = GrayscaleMode::Overlay) const override;
+  void copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) override;
+  void copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) override;
+  void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
   void displayGrayCalibration(EpdBus&, const uint8_t*, uint16_t, uint16_t, uint16_t, uint16_t) override {}
 
  private:
@@ -52,10 +54,12 @@ class Uc8179E1001Driver : public PanelDriver {
   void initFull(EpdBus& bus);
   void writePlane(EpdBus& bus, uint8_t cmd, const uint8_t* src);  // nullptr = all white
   void powerOff(EpdBus& bus);
+  void startRegisterLuts(EpdBus& bus, const uint8_t (&luts)[6][6]);
+  void refreshAndPowerOff(EpdBus& bus, bool partial);
 
   static constexpr uint16_t WIDTH = 800;
   static constexpr uint16_t HEIGHT = 480;
-  static constexpr uint16_t WIDTH_BYTES = WIDTH / 8;                                       // 100
+  static constexpr uint16_t WIDTH_BYTES = WIDTH / 8;                                    // 100
   static constexpr uint32_t BUFFER_SIZE = static_cast<uint32_t>(WIDTH_BYTES) * HEIGHT;  // 48000
 
   bool _poweredOn = false;
@@ -65,6 +69,10 @@ class Uc8179E1001Driver : public PanelDriver {
   uint8_t* _prevFrame = nullptr;
   bool _prevValid = false;
   uint8_t _fastSinceFull = 0;  // partial refreshes since the last full one
+  // The reader's gray masks (PSRAM), held until the gray pass writes them.
+  uint8_t* _grayLsb = nullptr;
+  uint8_t* _grayMsb = nullptr;
+  bool _redriveAfterGray = false;  // grays are on the panel: the next partial re-drives black
 };
 
 PanelDriver& uc8179E1001Driver();
