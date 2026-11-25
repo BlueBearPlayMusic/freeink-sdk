@@ -87,14 +87,21 @@
 // Seeed reTerminal E10xx: E1001 (7.5" B/W UC8179) and E1002 (7.3" Spectra 6 ED2208)
 // share one ESP32-S3 board; only the panel differs.
 #define FREEINK_DEVICE_RETERMINAL (FREEINK_DEVICE_E1001 || FREEINK_DEVICE_E1002)
+// LilyGo T5 4.7" S3 (the original H752 board, not the T5S3 Pro): the same
+// ED047TC1 glass as FREEINK_DEVICE_LILYGO, but its panel control lines and rails
+// sit behind a 74HCT4094 shift register instead of a PCA9535 + TPS65185.
+#ifndef FREEINK_DEVICE_T547
+#define FREEINK_DEVICE_T547 0
+#endif
 
 // --- 2) Coherence: exactly one MCU family, at least one device ---------------
 #if !(FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_M5 || \
       FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER ||               \
       FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 ||         \
-      FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_RETERMINAL)
+      FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_ONEPAGE || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_RETERMINAL || \
+      FREEINK_DEVICE_T547)
 #error \
-    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, DELINK, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397, E1001, E1002) in your build env — see platformio.sample.ini."
+    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, X4PRO, X4CLASSIC, M5, MURPHY, DELINK, LILYGO, M5PAPER, STICKY, PAPERMONO, PAPERS3, MURPHY_M4, EEGO_A4, ONEPAGE, WS397, E1001, E1002, T547) in your build env — see platformio.sample.ini."
 #endif
 // Each device belongs to one MCU family; a binary targets exactly one. X3/X4 are
 // ESP32-C3; M5 PaperColor/Murphy/de-link/LilyGo are ESP32-S3; M5Paper v1.1 is the
@@ -106,7 +113,7 @@
   (FREEINK_DEVICE_M5 || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO ||        \
    FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO ||  \
    FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_WS397 ||  \
-   FREEINK_DEVICE_RETERMINAL)
+   FREEINK_DEVICE_RETERMINAL || FREEINK_DEVICE_T547)
 #define FREEINK_MCU_ESP32 (FREEINK_DEVICE_M5PAPER)
 #if (FREEINK_MCU_C3 + FREEINK_MCU_C61 + FREEINK_MCU_S3 + FREEINK_MCU_ESP32) != 1
 #error \
@@ -197,6 +204,13 @@
 #define FREEINK_DRIVER_LGFX_EPD 1
 #else
 #define FREEINK_DRIVER_LGFX_EPD 0
+#endif
+// LilyGo T5 4.7" S3: raw-parallel ED047TC1 clocked by LilyGo's EPD47 bus code
+// (S3 LCD peripheral for the data, RMT for CKV, a 74HCT4094 for the rest).
+#if FREEINK_DEVICE_T547
+#define FREEINK_DRIVER_EPD47 1
+#else
+#define FREEINK_DRIVER_EPD47 0
 #endif
 // M5Paper v1.1: ED047TC1 behind an IT8951E timing controller (its own framebuffer
 // SRAM, 16-bit-word SPI with MISO reads). The driver owns its SPI end to end.
@@ -322,7 +336,7 @@
 #define FREEINK_CAP_RTC                                                                             \
   (FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || \
    FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_PAPERS3 || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_EEGO_A4 || \
-   FREEINK_DEVICE_WS397 || FREEINK_DEVICE_RETERMINAL)
+   FREEINK_DEVICE_WS397 || FREEINK_DEVICE_RETERMINAL || FREEINK_DEVICE_T547)
 #endif
 #ifndef FREEINK_CAP_TEMP_HUMIDITY
 #define FREEINK_CAP_TEMP_HUMIDITY (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_RETERMINAL)
@@ -379,7 +393,7 @@
 #define FREEINK_LOG_TRANSPORT_USB_CDC_WRITE 1
 #define FREEINK_LOG_TRANSPORT_ROM_PRINTF 2
 #ifndef FREEINK_LOG_TRANSPORT
-#if FREEINK_DEVICE_LILYGO
+#if FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_T547
 #define FREEINK_LOG_TRANSPORT FREEINK_LOG_TRANSPORT_USB_CDC_WRITE
 #elif FREEINK_DEVICE_STICKY || FREEINK_DEVICE_RETERMINAL
 #define FREEINK_LOG_TRANSPORT FREEINK_LOG_TRANSPORT_ROM_PRINTF
@@ -430,6 +444,7 @@ enum class Board : uint8_t {
   WsEpaper397,  // Waveshare ESP32-S3-ePaper-3.97: SSD1677 800x480, 3 keys + BOOT, AXP2101 PMIC
   ReTerminalE1001,  // Seeed reTerminal E1001: ESP32-S3, UC8179 7.5" B/W 800x480 (GDEW075T7), 3 keys
   ReTerminalE1002,  // Seeed reTerminal E1002: ESP32-S3, ED2208 7.3" Spectra 6 800x480, 3 keys
+  LilyGoT547,       // LilyGo T5 4.7" S3 (H752): ESP32-S3, ED047TC1 960x540 parallel, GT911, 1 key
 };
 
 // How the board reports button presses.
@@ -464,7 +479,8 @@ enum class DisplayController : uint8_t {
   IT8951 = 5,
   UC8279 = 6,
   UC8179 = 7,
-  UC8279C = 8  // EEGO A4 768x552 sibling of the UC8279 family (Uc8279cA4Driver)
+  UC8279C = 8,  // EEGO A4 768x552 sibling of the UC8279 family (Uc8279cA4Driver)
+  Epd47 = 9     // raw-parallel ED047TC1 on LilyGo's 74HCT4094 board (Epd47Driver)
 };
 
 // Optional capacitive touch controller.
@@ -1957,6 +1973,57 @@ static_assert(ONEPAGE.displayWidth / 8 * ONEPAGE.displayHeight == 48000,
 // this so one binary holds whichever panel is runtime-selected; a single-device
 // build gets exactly that panel's size. Adding a device adds one term here — no
 // device names leak into the display code.
+// --- LilyGo T5 4.7" S3 (H752, ED047TC1 raw-parallel EPD) — ESP32-S3 ----------
+// The original T5 4.7" board in its S3 revision, not the T5S3 Pro above: no
+// PMIC, no IO expander, no fuel gauge, no backlight. The panel's OE/MODE/STV/LE
+// and rail enables ride a 74HCT4094 (DATA13 CLK12 STR0) that the Epd47Driver
+// clocks itself. Pins from LilyGo-EPD47 (src/ed047tc1.h, src/utilities.h),
+// checked against the factory test firmware on a unit (RTC online, "Button1" on
+// GPIO21).
+//
+// Two keys, both active low, read as InputStyle::DigitalTwoButton: BOOT (GPIO0)
+// is UP and IO21 is DOWN when tapped; held, BOOT is BACK and IO21 is CONFIRM;
+// both held is POWER. GPIO0 is also the 4094 strobe, so the Epd47 driver drives
+// it only while a refresh runs and hands it back as an input otherwise (BOOT
+// reads as released during a refresh). Only IO21 can wake the board from deep
+// sleep. SD over its own SPI: SCLK11 MISO16 MOSI15 CS42. Battery through a 1:2
+// divider on GPIO14. PCF8563 on I2C SDA18/SCL17.
+//
+// Touch is an optional overlay (H752-01). The unit this was brought up on has
+// none (factory test: "Touch is probe failed!"; nothing but the RTC on the bus),
+// so the profile carries NO_TOUCH; LILYGO_T547_GT911 below is the overlay's
+// wiring from the vendor's touch example (INT47, no reset line, 0x5D/0x14,
+// swapXY + flipY like the Pro) for a unit that has it.
+constexpr TouchConfig LILYGO_T547_GT911 = {
+    TouchController::Gt911, 18,   17,    47,   PIN_UNASSIGNED, 0x5D, 0, 959, 0, 539, false, 0x14, false, true,
+    PIN_UNASSIGNED,         true, false, true, false};  // powerEnable, swapXY, flipX, flipY, hasHomeKey
+constexpr BoardProfile LILYGO_T547 = {
+    Board::LilyGoT547,
+    "lilygo_t547",
+    InputStyle::DigitalTwoButton,  // BOOT = up/back, IO21 = down/confirm, both = power
+    DisplayController::Epd47,
+    960,
+    540,
+    {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
+     PIN_UNASSIGNED},                            // parallel bus: pins live in the Epd47 driver
+    0,                                           // displaySpiHz n/a (external bus)
+    {11, 16, 15, 42, PIN_UNASSIGNED, false, 0},  // SD over SPI: SCLK11 MISO16 MOSI15 CS42
+    {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 0, 21, 21, false},  // power = wake key
+    14,              // batteryAdc
+    PIN_UNASSIGNED,  // batteryChargeStatus: the charger's LED only
+    2.0f,
+    PIN_UNASSIGNED,  // usbDetect
+    NO_TOUCH,
+    NO_FRONTLIGHT,
+    NO_AUDIO,
+    NO_LEDS,
+    NO_FLIP,
+    NO_SDMMC,
+    NO_GAUGE,
+    NO_MIC,
+    {18, 17, 400000, 0x51, 0, 0, 0, RtcType::Pcf8563, ImuType::None},
+    1.2f};  // uiScale: the same 4.7" 960x540 glass as the Pro
+
 constexpr uint32_t cmax(uint32_t a, uint32_t b) { return a > b ? a : b; }
 constexpr uint32_t panelBytes(const BoardProfile& p) {
   return static_cast<uint32_t>(p.displayWidth / 8) * p.displayHeight;
@@ -1978,12 +2045,15 @@ constexpr uint32_t MAX_FRAMEBUFFER_BYTES = cmax(
                              FREEINK_DEVICE_ONEPAGE ? panelBytes(ONEPAGE) : 0u),
                         cmax(FREEINK_DEVICE_WS397 ? panelBytes(WS_EPAPER_397) : 0u,
                              cmax(FREEINK_DEVICE_E1001 ? panelBytes(RETERMINAL_E1001) : 0u,
-                                  FREEINK_DEVICE_E1002 ? panelBytes(RETERMINAL_E1002) : 0u)))))));
+                                  cmax(FREEINK_DEVICE_E1002 ? panelBytes(RETERMINAL_E1002) : 0u,
+                                       FREEINK_DEVICE_T547 ? panelBytes(LILYGO_T547) : 0u))))))));
 
 // Compile-time default device — the profile ACTIVE starts as. With a single
 // device in the build this is the only device; with several same-MCU devices it
 // is the boot default until the consumer calls selectDevice().
-#if FREEINK_DEVICE_E1001
+#if FREEINK_DEVICE_T547
+constexpr BoardProfile DEFAULT_DEVICE = LILYGO_T547;
+#elif FREEINK_DEVICE_E1001
 constexpr BoardProfile DEFAULT_DEVICE = RETERMINAL_E1001;
 #elif FREEINK_DEVICE_E1002
 constexpr BoardProfile DEFAULT_DEVICE = RETERMINAL_E1002;
@@ -2127,6 +2197,11 @@ inline bool selectDevice(Board which) {
       ACTIVE = RETERMINAL_E1002;
       break;
 #endif
+#if FREEINK_DEVICE_T547
+    case Board::LilyGoT547:
+      ACTIVE = LILYGO_T547;
+      break;
+#endif
     default:
       return false;
   }
@@ -2152,6 +2227,7 @@ inline bool isOnePage() { return ACTIVE.board == Board::OnePage; }
 inline bool isWsEpaper397() { return ACTIVE.board == Board::WsEpaper397; }
 inline bool isReTerminalE1001() { return ACTIVE.board == Board::ReTerminalE1001; }
 inline bool isReTerminalE1002() { return ACTIVE.board == Board::ReTerminalE1002; }
+inline bool isLilyGoT547() { return ACTIVE.board == Board::LilyGoT547; }
 inline bool hasTouch() { return ACTIVE.touch.controller != TouchController::None; }
 inline bool hasHomeKey() { return ACTIVE.touch.hasHomeKey; }
 inline bool hasPwmFrontlight() { return ACTIVE.frontlight.gpio != PIN_UNASSIGNED || ACTIVE.frontlight.viaPm1Pwm; }

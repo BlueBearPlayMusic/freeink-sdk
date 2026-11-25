@@ -3,6 +3,9 @@
 #include <algorithm>
 
 #include "MultiTouchGestureMath.h"
+#if FREEINK_DEVICE_T547
+#include <soc/gpio_struct.h>
+#endif
 
 #if FREEINK_CAP_TOUCH
 #include <Wire.h>
@@ -327,7 +330,21 @@ bool InputManager::popMultiTouchPinch(float& scale, float& nxCenter, float& nyCe
   return true;
 }
 
+#if FREEINK_DEVICE_T547
+// LilyGo T5 4.7" S3: BOOT (GPIO0) doubles as the panel's 4094 strobe, which the
+// Epd47 driver drives (pulsing low) through every refresh. While it is an output
+// it is not a key, so a read that overlaps a drive -- checked before and after,
+// since the refresh runs on another task -- counts as released.
+bool InputManager::isDigitalPressed(const int8_t pin) const {
+  if (pin < 0) return false;
+  if (pin != 0) return digitalRead(pin) == LOW;
+  if (GPIO.enable & 1u) return false;
+  const bool low = digitalRead(pin) == LOW;
+  return low && !(GPIO.enable & 1u);
+}
+#else
 bool InputManager::isDigitalPressed(const int8_t pin) const { return pin >= 0 && digitalRead(pin) == LOW; }
+#endif
 
 uint8_t InputManager::getDigitalState() const {
   uint8_t state = 0;
@@ -1911,10 +1928,19 @@ void InputManager::beginGt911() {
   // try the primary-select level first, then the alternate level before
   // declaring the touch controller absent.
   gt911Addr = 0;
-  resetWithIntLevel(LOW);
-  if (!probeCandidates()) {
-    resetWithIntLevel(HIGH);
-    probeCandidates();
+  if (t.reset < 0 && t.irq >= 0) {
+    // No reset line (LilyGo T5 4.7" S3): the address was strapped at power-on, and a
+    // GT911 left in sleep only answers once INT is driven high (vendor touch example).
+    pinMode(t.irq, OUTPUT);
+    digitalWrite(t.irq, HIGH);
+    for (uint8_t attempt = 0; attempt < 5 && !probeCandidates(); ++attempt) delay(20);
+    pinMode(t.irq, INPUT);
+  } else {
+    resetWithIntLevel(LOW);
+    if (!probeCandidates()) {
+      resetWithIntLevel(HIGH);
+      probeCandidates();
+    }
   }
 
   touchDataEnabled = (gt911Addr != 0);
