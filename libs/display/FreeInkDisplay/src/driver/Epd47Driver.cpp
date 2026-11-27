@@ -137,6 +137,47 @@ void drawDifferential(const uint8_t* fb) {
   memset(g_grayMask, 0x00, kPlaneBytes);
 }
 
+// The same for rows [y0, y1) only: the other rows are clocked past without data, which
+// costs a few microseconds each against a row time of well over a hundred. A row's data is
+// latched by the call after the one that sends it, so two blank rows follow the window (one
+// to drive its last row, one to clear the latch) and a blank row opens the frame, and the
+// rows clocked past see no data at all.
+void drawDifferentialRows(const uint8_t* fb, const uint16_t y0, const uint16_t y1) {
+  const Epd47Timing& t = epd47Timing();
+  const uint8_t frames = t.darkFrames > t.lightFrames ? t.darkFrames : t.lightFrames;
+  uint8_t dark[kWb];
+  uint8_t light[kWb];
+  for (uint8_t f = 0; f < frames; ++f) {
+    const bool darkOn = f < t.darkFrames;
+    const bool lightOn = f < t.lightFrames;
+    epd47_start_frame();
+    for (uint16_t y = 0; y < kH; ++y) {
+      if (y >= y0 && y < y1) {
+        const uint32_t off = static_cast<uint32_t>(y) * kWb;
+        const uint8_t* n = fb + off;
+        const uint8_t* g = g_glass + off;
+        const uint8_t* m = g_grayMask + off;
+        for (uint16_t b = 0; b < kWb; ++b) {
+          dark[b] = darkOn ? static_cast<uint8_t>(~n[b] & (g[b] | m[b])) : 0;
+          light[b] = lightOn ? static_cast<uint8_t>(n[b] & (~g[b] | m[b])) : 0;
+        }
+        packRow(dark, light);
+        epd47_output_row(g_row, t.diffTicks);
+      } else if (y == 0 || y == y1 || y == y1 + 1) {
+        epd47_output_row(g_zeroRow, t.diffTicks);
+      } else {
+        epd47_skip_row();
+      }
+    }
+    epd47_output_row(g_zeroRow, t.diffTicks);
+    epd47_end_frame();
+  }
+  const uint32_t off = static_cast<uint32_t>(y0) * kWb;
+  const uint32_t len = static_cast<uint32_t>(y1 - y0) * kWb;
+  memcpy(g_glass + off, fb + off, len);
+  memset(g_grayMask + off, 0x00, len);
+}
+
 // Overlay the buffered planes on the B/W base already on the glass. A selected
 // pixel goes to dark gray when its LSB bit is set and to light gray when only its
 // MSB bit is (the same reading as LgfxEpdDriver). From white that is "far" or
@@ -223,6 +264,27 @@ void Epd47Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
 #else
   (void)fb;
   (void)mode;
+#endif
+}
+
+void Epd47Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, uint16_t x, uint16_t y,
+                                uint16_t w, uint16_t h, bool turnOff) {
+  (void)x;  // whole rows: a row costs the same however much of it changes
+  (void)w;
+#if FREEINK_DRIVER_EPD47
+  if (!fb || !g_glass || !g_grayMask) return;
+  if (!g_glassKnown || h == 0 || y >= kH) {
+    display(bus, fb, prev, RefreshMode::Fast, turnOff);
+    return;
+  }
+  const uint32_t started = millis();
+  const uint16_t y1 = static_cast<uint16_t>(y + h > kH ? kH : y + h);
+  epd47_power_on();
+  drawDifferentialRows(fb, y, y1);
+  epd47_power_off();
+  epd47Timing().lastRefreshMs = millis() - started;
+#else
+  display(bus, fb, prev, RefreshMode::Fast, turnOff);
 #endif
 }
 
