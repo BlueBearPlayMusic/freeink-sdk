@@ -383,7 +383,7 @@
 #ifndef FREEINK_SD_SDMMC
 #define FREEINK_SD_SDMMC                                                                            \
   (FREEINK_DEVICE_DELINK || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || \
-   FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_WS397)
+   FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_T547)
 #endif
 
 // Serial log transport hint for consumer firmware. Boards can share the same MCU
@@ -2007,7 +2007,7 @@ constexpr BoardProfile LILYGO_T547 = {
     {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
      PIN_UNASSIGNED},                            // parallel bus: pins live in the Epd47 driver
     0,                                           // displaySpiHz n/a (external bus)
-    {11, 16, 15, 42, PIN_UNASSIGNED, false, 0},  // SD over SPI: SCLK11 MISO16 MOSI15 CS42
+    {11, 16, 15, 42, PIN_UNASSIGNED, false, 0},  // the socket's SPI names: SCLK11 MISO16 MOSI15 CS42
     {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 0, 21, 21, false},  // power = wake key
     14,              // batteryAdc
     PIN_UNASSIGNED,  // batteryChargeStatus: the charger's LED only
@@ -2018,7 +2018,11 @@ constexpr BoardProfile LILYGO_T547 = {
     NO_AUDIO,
     NO_LEDS,
     NO_FLIP,
-    NO_SDMMC,
+    // The socket is wired for SPI, but the S3 routes SDMMC through the GPIO matrix, so the
+    // same four lines run 1-bit SDMMC (CLK = SCLK, CMD = MOSI, DAT0 = MISO). DAT3 is the
+    // SPI chip select: SdmmcBlockDevice holds it HIGH so the card stays out of SPI mode.
+    // SDMMC is what USB Drive needs. Build with -DFREEINK_SD_SDMMC=0 to go back to SPI.
+    {11, 15, 16, PIN_UNASSIGNED, PIN_UNASSIGNED, 42, 1},
     NO_GAUGE,
     NO_MIC,
     {18, 17, 400000, 0x51, 0, 0, 0, RtcType::Pcf8563, ImuType::None},

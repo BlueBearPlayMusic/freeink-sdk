@@ -35,6 +35,14 @@ bool SdmmcBlockDevice::begin(const BoardConfig::SdmmcPins& pins) {
   slot.d2 = static_cast<gpio_num_t>(pins.d2);
   slot.d3 = static_cast<gpio_num_t>(pins.d3);
   slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+  if (pins.busWidth == 1 && pins.d3 >= 0) {
+    // 1-bit on a socket whose DAT3 reaches the MCU (a board wired for SPI, where it is
+    // the chip select): the host does not use the line, and a card that sees it LOW at
+    // CMD0 drops into SPI mode. Hold it HIGH ourselves and keep it out of the slot.
+    slot.d3 = GPIO_NUM_NC;
+    pinMode(pins.d3, OUTPUT);
+    digitalWrite(pins.d3, HIGH);
+  }
 
   if (sdmmc_host_init() != ESP_OK) return false;
   if (sdmmc_host_init_slot(host.slot, &slot) != ESP_OK) {
