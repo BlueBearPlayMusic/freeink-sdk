@@ -9,6 +9,9 @@
 #if FREEINK_DEVICE_WS397
 #include <Axp2101.h>
 #endif
+#if FREEINK_DEVICE_T547
+#include <Wire.h>
+#endif
 
 namespace freeink {
 namespace {
@@ -111,8 +114,32 @@ void PowerManager::powerDownRailsForSleep() {
   // active-low ones (e.g. X4 Pro's GPIO5, which powers the card while held LOW).
   holdRailOff(b.sd.powerEnable, b.sd.powerActiveHigh ? LOW : HIGH);
   holdRailOff(b.touch.powerEnable, b.touch.powerEnableActiveHigh ? LOW : HIGH);
+  sleepTouchController();
   // The mic enable also carries a polarity flag; OFF is the inactive level.
   holdRailOff(b.mic.enable, b.mic.enableActiveHigh ? LOW : HIGH);
+}
+
+bool PowerManager::sleepTouchController() {
+#if FREEINK_DEVICE_T547
+  // The T5 4.7" touch overlay has no rail switch and no reset line, so an awake GT911
+  // would keep scanning (about 3 mA) all through deep sleep. INT has to be LOW when
+  // the sleep command lands and stay LOW for as long as it should sleep (a HIGH on
+  // INT is the wake signal), hence the pad hold; the boot path releases it.
+  const auto& t = BoardConfig::ACTIVE.touch;
+  if (t.controller != BoardConfig::TouchController::Gt911 || t.irq < 0 || t.i2cAddress == 0) return false;
+  holdRailOff(t.irq, LOW);
+  delay(5);
+  Wire.beginTransmission(t.i2cAddress);
+  Wire.write(0x80);  // command register 0x8040
+  Wire.write(0x40);
+  Wire.write(0x05);  // screen off / sleep
+  Wire.endTransmission();
+  delay(60);
+  Wire.beginTransmission(t.i2cAddress);
+  return Wire.endTransmission() != 0;  // a sleeping GT911 no longer answers
+#else
+  return false;
+#endif
 }
 
 void PowerManager::deepSleep() {

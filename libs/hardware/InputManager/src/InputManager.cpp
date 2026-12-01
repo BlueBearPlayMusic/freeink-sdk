@@ -1931,6 +1931,7 @@ void InputManager::beginGt911() {
   if (t.reset < 0 && t.irq >= 0) {
     // No reset line (LilyGo T5 4.7" S3): the address was strapped at power-on, and a
     // GT911 left in sleep only answers once INT is driven high (vendor touch example).
+    gpio_hold_dis(static_cast<gpio_num_t>(t.irq));  // the sleep path holds INT LOW
     pinMode(t.irq, OUTPUT);
     digitalWrite(t.irq, HIGH);
     for (uint8_t attempt = 0; attempt < 5 && !probeCandidates(); ++attempt) delay(20);

@@ -49,6 +49,13 @@ class PowerManager {
   // touch-to-wake.
   static void powerDownRailsForSleep();
 
+  // Put a touch controller that has no rail switch to sleep by command (the GT911
+  // overlay on the LilyGo T5 4.7" S3) and hold its INT line LOW so it stays asleep.
+  // Returns true when the controller stopped answering on I2C, i.e. it is asleep.
+  // powerDownRailsForSleep() calls this; the boot path wakes it (INT HIGH). False
+  // and a no-op on every other board.
+  static bool sleepTouchController();
+
   // Isolate floating GPIOs to cut sleep current, then enter deep sleep. Does not
   // return — the chip resets on wake.
   [[noreturn]] static void deepSleep();
