@@ -1,5 +1,6 @@
 #include "LgfxEpdDriver.h"
 
+#include <Arduino.h>
 #include <BoardConfig.h>
 
 #include <cstring>
@@ -10,6 +11,23 @@
 #include <lgfx/v1/platforms/esp32/Bus_EPD.h>
 #include <lgfx/v1/platforms/esp32/Panel_EPD.hpp>
 #endif
+
+// Timings of the last refresh, for tuning (read by a host's diagnostics): the whole display()
+// call, the part of it spent expanding the frame, how long the rails took to come up, and counts.
+extern "C" {
+uint32_t freeink_epd_last_ms = 0;
+uint32_t freeink_epd_fill_ms = 0;
+uint32_t freeink_epd_power_ms = 0;
+uint32_t freeink_epd_push_ms = 0;   // handing the frame to the panel task
+uint32_t freeink_epd_drive_ms = 0;  // waiting for the panel task to finish driving it
+uint32_t freeink_epd_last_mode = 0;
+uint32_t freeink_epd_refreshes = 0;
+uint32_t freeink_epd_power_ups = 0;
+uint32_t freeink_epd_cpu_mhz = 0;   // the chip's clock while the last refresh was prepared
+uint32_t freeink_epd_done_at = 0;   // millis() when the last refresh was handed to the panel
+bool freeink_epd_settle = false;    // measuring: every refresh waits for the ink, so drive_ms is filled in
+uint32_t freeink_epd_rows = 0;      // rows the last refresh handed over (all of them, or what changed)
+}
 
 namespace freeink {
 
@@ -40,7 +58,10 @@ class FreeInkBusEPD : public lgfx::Bus_EPD {
     if (!hooked) return lgfx::Bus_EPD::powerControl(powerOn);
     wait();
     if (powerOn) {
+      const uint32_t from = millis();
       if (!g_hooks->powerOn()) return false;
+      freeink_epd_power_ms = millis() - from;
+      freeink_epd_power_ups++;
       _pwr_on = true;
       return true;
     }
@@ -145,6 +166,19 @@ uint8_t* g_lsb = nullptr;
 uint8_t* g_msb = nullptr;
 uint16_t g_w = 0, g_h = 0, g_wb = 0;
 
+// One byte of a 1-bpp frame (bit set = white) as the eight gray pixels it stands for, in memory
+// order. Built once in allocCanvas().
+uint64_t g_expand[256];
+
+// The 1-bpp frame last handed to the panel (PSRAM), so that a fast refresh can find what changed
+// and hand over only that. Not valid until a whole frame has gone out.
+uint8_t* g_shown = nullptr;
+bool g_shownValid = false;
+// A gray overlay has gone to the panel since: the canvas and the panel then hold pixels the 1-bpp
+// frame does not describe, and the next refresh sends the whole frame.
+bool g_grayPushed = false;
+uint32_t g_pushedAt = 0;
+
 constexpr uint8_t kGrayBlack = 0x00, kGrayDark = 0x55, kGrayLight = 0xAA, kGrayWhite = 0xFF;
 
 void allocCanvas(uint16_t w, uint16_t h) {
@@ -158,23 +192,30 @@ void allocCanvas(uint16_t w, uint16_t h) {
     g_canvas->createSprite(w, h);
   }
   const size_t planeBytes = static_cast<size_t>(g_wb) * h;
+  for (int v = 0; v < 256; ++v) {
+    uint8_t px[8];
+    for (int bit = 0; bit < 8; ++bit) px[bit] = (v & (0x80 >> bit)) ? kGrayWhite : kGrayBlack;
+    memcpy(&g_expand[v], px, 8);
+  }
+  if (!g_shown) g_shown = static_cast<uint8_t*>(heap_caps_malloc(planeBytes, MALLOC_CAP_SPIRAM));
   if (!g_lsb) g_lsb = static_cast<uint8_t*>(heap_caps_malloc(planeBytes, MALLOC_CAP_SPIRAM));
   if (!g_msb) g_msb = static_cast<uint8_t*>(heap_caps_malloc(planeBytes, MALLOC_CAP_SPIRAM));
 }
 
-// Expand a 1-bpp B/W frame (bit set = white) into the 8-bit gray canvas.
-void fillCanvasBW(const uint8_t* fb) {
+// Expand rows [y0, y1] of a 1-bpp B/W frame into the 8-bit gray canvas, eight pixels at a time.
+void fillCanvasRows(const uint8_t* fb, uint16_t y0, uint16_t y1) {
   if (!g_canvas) return;
   auto* dst = static_cast<uint8_t*>(g_canvas->getBuffer());
   if (!dst) return;
-  for (uint16_t y = 0; y < g_h; ++y) {
+  for (uint16_t y = y0; y <= y1; ++y) {
     const uint8_t* src = fb + static_cast<uint32_t>(y) * g_wb;
     uint8_t* drow = dst + static_cast<uint32_t>(y) * g_w;
-    for (uint16_t bx = 0; bx < g_wb; ++bx) {
-      const uint8_t b = src[bx];
-      for (uint8_t bit = 0; bit < 8; ++bit) drow[bx * 8 + bit] = (b & (0x80 >> bit)) ? kGrayWhite : kGrayBlack;
-    }
+    for (uint16_t bx = 0; bx < g_wb; ++bx) memcpy(drow + bx * 8, &g_expand[src[bx]], 8);
   }
+}
+
+void fillCanvasBW(const uint8_t* fb) {
+  if (g_h) fillCanvasRows(fb, 0, g_h - 1);
 }
 
 // Overlay the buffered LSB/MSB planes onto the B/W canvas the base push left
@@ -222,12 +263,21 @@ lgfx::epd_mode::epd_mode_t g_lastBaseEpdMode = lgfx::epd_mode::epd_fast;
 
 bool lastPushUsedCleanBank() { return g_lastBaseEpdMode == lgfx::epd_mode::epd_text; }
 
-void pushCanvas(lgfx::epd_mode::epd_mode_t epdMode) {
+// [settle]: wait until the panel has finished driving. The scrubbing modes do; a fast refresh
+// returns as soon as the panel task has the frame (it keeps its own copy), so the host goes on to
+// the next touch and the next frame while the ink is still moving. Whatever touches the panel
+// next waits for it first.
+void pushCanvas(lgfx::epd_mode::epd_mode_t epdMode, bool settle) {
   if (!g_canvas) return;
   g_dev.waitDisplay();
   g_dev.setEpdMode(epdMode);
+  const uint32_t from = millis();
   g_canvas->pushSprite(0, 0);  // commits to the panel; Panel_EPD runs the refresh
+  freeink_epd_push_ms = millis() - from;
+  g_pushedAt = millis();
+  if (!settle && !freeink_epd_settle) return;
   g_dev.waitDisplay();
+  freeink_epd_drive_ms = millis() - from - freeink_epd_push_ms;
 }
 
 // Re-tag every pixel so the clean-bank refresh that follows scrubs the whole
@@ -275,6 +325,21 @@ void normalizeForCleanBank() {
 }  // namespace
 #endif  // FREEINK_DRIVER_LGFX_EPD
 
+}  // namespace freeink
+
+// True while a fast refresh may still be driving the panel (it returns before the ink has
+// settled): a host must not put the chip to sleep under it. By the clock, since the panel class
+// keeps its own flag to itself; a refresh is over well inside this.
+extern "C" bool freeink_epd_busy() {
+#if FREEINK_DRIVER_LGFX_EPD
+  return freeink::g_pushedAt != 0 && millis() - freeink::g_pushedAt < 1500;
+#else
+  return false;
+#endif
+}
+
+namespace freeink {
+
 LgfxEpdDriver::LgfxEpdDriver(const LgfxEpdConfig& cfg) : _cfg(cfg) {}
 
 PanelGeometry LgfxEpdDriver::geometry() const {
@@ -302,12 +367,60 @@ void LgfxEpdDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev,
   (void)bus;
   (void)prev;
 #if FREEINK_DRIVER_LGFX_EPD
-  fillCanvasBW(fb);  // expand the 1-bpp frame into the gray canvas
+  const uint32_t from = millis();
   const auto epdMode = epdModeFor(mode);
-  if (epdMode == lgfx::epd_mode::epd_text) normalizeForCleanBank();
-  g_lastBaseEpdMode = epdMode;
-  pushCanvas(g_lastBaseEpdMode);
-  if (turnOff) g_dev.sleep();
+  const size_t frameBytes = static_cast<size_t>(g_wb) * g_h;
+  // A fast refresh over a frame the panel already has, in the same bank: only what changed.
+  const bool differential = epdMode == lgfx::epd_mode::epd_fast && g_lastBaseEpdMode == epdMode && g_shown &&
+                            g_shownValid && !g_grayPushed && _cfg.rotation == 0;
+  if (differential) {
+    int y0 = -1, y1 = -1;
+    uint16_t x0 = g_wb, x1 = 0;  // in bytes
+    for (uint16_t y = 0; y < g_h; ++y) {
+      const uint8_t* now = fb + static_cast<uint32_t>(y) * g_wb;
+      const uint8_t* was = g_shown + static_cast<uint32_t>(y) * g_wb;
+      if (memcmp(now, was, g_wb) == 0) continue;
+      if (y0 < 0) y0 = y;
+      y1 = y;
+      uint16_t a = 0, b = g_wb - 1;
+      while (now[a] == was[a]) ++a;
+      while (now[b] == was[b]) --b;
+      if (a < x0) x0 = a;
+      if (b > x1) x1 = b;
+    }
+    if (y0 >= 0) {
+      fillCanvasRows(fb, static_cast<uint16_t>(y0), static_cast<uint16_t>(y1));
+      memcpy(g_shown + static_cast<uint32_t>(y0) * g_wb, fb + static_cast<uint32_t>(y0) * g_wb,
+             static_cast<size_t>(y1 - y0 + 1) * g_wb);
+      freeink_epd_fill_ms = millis() - from;
+      g_dev.waitDisplay();
+      g_dev.setClipRect(x0 * 8, y0, (x1 - x0 + 1) * 8, y1 - y0 + 1);
+      pushCanvas(epdMode, false);
+      g_dev.clearClipRect();
+    }
+    freeink_epd_rows = y0 < 0 ? 0 : static_cast<uint32_t>(y1 - y0 + 1);
+  } else {
+    fillCanvasBW(fb);  // expand the 1-bpp frame into the gray canvas
+    if (g_shown) {
+      memcpy(g_shown, fb, frameBytes);
+      g_shownValid = true;
+    }
+    g_grayPushed = false;
+    freeink_epd_fill_ms = millis() - from;
+    if (epdMode == lgfx::epd_mode::epd_text) normalizeForCleanBank();
+    g_lastBaseEpdMode = epdMode;
+    pushCanvas(g_lastBaseEpdMode, epdMode == lgfx::epd_mode::epd_text);
+    freeink_epd_rows = g_h;
+  }
+  if (turnOff) {
+    g_dev.waitDisplay();
+    g_dev.sleep();
+  }
+  freeink_epd_last_ms = millis() - from;
+  freeink_epd_done_at = millis();
+  freeink_epd_cpu_mhz = getCpuFrequencyMhz();
+  freeink_epd_last_mode = static_cast<uint32_t>(mode);
+  freeink_epd_refreshes++;
 #else
   (void)fb;
   (void)mode;
@@ -362,8 +475,12 @@ void LgfxEpdDriver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, co
   // re-drives every pixel (full-screen flash). This was hardcoded to epd_fast
   // while display() maps HALF/FULL to epd_text, so a page refreshed with either
   // of those flashed when its AA pass ran.
-  pushCanvas(g_lastBaseEpdMode);
-  if (turnOff) g_dev.sleep();
+  g_grayPushed = true;
+  pushCanvas(g_lastBaseEpdMode, g_lastBaseEpdMode == lgfx::epd_mode::epd_text);
+  if (turnOff) {
+    g_dev.waitDisplay();
+    g_dev.sleep();
+  }
 #else
   (void)fb;
   (void)turnOff;
@@ -375,6 +492,7 @@ void LgfxEpdDriver::cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) {
 #if FREEINK_DRIVER_LGFX_EPD
   if (!bw) return;
   fillCanvasBW(bw);
+  g_grayPushed = true;  // the panel still shows the overlay this just took off the canvas
 #else
   (void)bw;
 #endif
@@ -383,7 +501,9 @@ void LgfxEpdDriver::cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) {
 void LgfxEpdDriver::deepSleep(EpdBus& bus) {
   (void)bus;
 #if FREEINK_DRIVER_LGFX_EPD
+  g_dev.waitDisplay();
   g_dev.sleep();
+  g_shownValid = false;
 #endif
 }
 

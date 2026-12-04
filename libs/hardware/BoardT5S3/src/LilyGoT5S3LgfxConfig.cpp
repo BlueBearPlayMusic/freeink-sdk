@@ -1,5 +1,6 @@
 #include <BoardT5S3.h>
 #include <LgfxEpdConfig.h>
+#include <Preferences.h>
 #include <Wire.h>
 
 namespace {
@@ -37,6 +38,25 @@ constexpr uint32_t kFastLut[] = {
 };
 
 #undef LUT_MAKE
+
+// The waveform for a chosen ink strength, built from the one above: its first two frames (which
+// carry the gray nudges) and then as many plain drive frames as the strength asks for. Quick also
+// turns the second frame of a black or white pixel from the opposing pre-pulse into drive, as
+// LovyanGFX's own fastest waveform has it, so that five frames still reach the rail.
+constexpr uint8_t kDriveFrames[] = {3, 6, 9};
+uint32_t g_lut[16];
+
+size_t buildLut(const uint8_t strength) {
+  size_t n = 0;
+  g_lut[n++] = kFastLut[0];
+  uint32_t second = kFastLut[1];
+  if (strength == 0) second = (second & ~(0x3u | (0x3u << 30))) | 1u | (2u << 30);
+  g_lut[n++] = second;
+  for (uint8_t i = 0; i < kDriveFrames[strength]; ++i) g_lut[n++] = kFastLut[2];
+  g_lut[n++] = ~0u;
+  g_lut[n++] = 0u;
+  return n;
+}
 
 bool writeTpsRegister(uint8_t reg, const uint8_t* data, size_t len) {
   BoardT5S3::ScopedI2CLock lock;
@@ -177,6 +197,7 @@ bool epdPowerOn() {
 namespace freeink {
 
 const LgfxEpdConfig& lilygoT5S3LgfxConfig() {
+  static const size_t lutSteps = buildLut(BoardT5S3::inkStrength());
   static const LgfxEpdConfig cfg = {
       {EP_D0, EP_D1, EP_D2, EP_D3, EP_D4, EP_D5, EP_D6, EP_D7},
       EP_STH,
@@ -204,12 +225,31 @@ const LgfxEpdConfig& lilygoT5S3LgfxConfig() {
       0,
       nullptr,
       0,
-      kFastLut,
-      sizeof(kFastLut) / sizeof(kFastLut[0]),
-      kFastLut,
-      sizeof(kFastLut) / sizeof(kFastLut[0]),
+      g_lut,
+      static_cast<uint8_t>(lutSteps),
+      g_lut,
+      static_cast<uint8_t>(lutSteps),
   };
   return cfg;
 }
 
 }  // namespace freeink
+
+namespace BoardT5S3 {
+
+uint8_t inkStrength() {
+  Preferences store;
+  store.begin("t5s3", true);
+  const uint8_t value = store.getUChar("ink", 1);
+  store.end();
+  return value > 2 ? 1 : value;
+}
+
+void setInkStrength(const uint8_t strength) {
+  Preferences store;
+  store.begin("t5s3", false);
+  store.putUChar("ink", strength > 2 ? 1 : strength);
+  store.end();
+}
+
+}  // namespace BoardT5S3
