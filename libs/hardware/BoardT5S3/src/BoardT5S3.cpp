@@ -69,6 +69,11 @@ bool updatePca9535Bit(uint8_t baseReg, uint8_t pin, bool high) {
 }
 
 uint8_t inputButtonHook() { return readButton() ? static_cast<uint8_t>(1U << InputManager::BTN_DOWN) : 0; }
+
+// The GT911 shares the bus with the PCA9535 and the TPS65185, which the panel task switches while
+// it drives: touch transfers take the same lock (InputManager::setTouchBusLock).
+void lockTouchBus() { xSemaphoreTakeRecursive(ensureI2CMutex(), portMAX_DELAY); }
+void unlockTouchBus() { xSemaphoreGiveRecursive(ensureI2CMutex()); }
 }  // namespace
 
 ScopedI2CLock::ScopedI2CLock() {
@@ -123,6 +128,7 @@ void begin() {
   disableGpsLora();
   setPca9535PinMode(PCA9535_IO12_BUTTON, INPUT);
   InputManager::setButtonHook(inputButtonHook);
+  InputManager::setTouchBusLock(lockTouchBus, unlockTouchBus);
 }
 
 bool pca9535Present() {

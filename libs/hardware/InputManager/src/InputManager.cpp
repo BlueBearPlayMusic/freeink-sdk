@@ -1937,6 +1937,8 @@ void InputManager::beginGt911() {
     for (uint8_t attempt = 0; attempt < 5 && !probeCandidates(); ++attempt) delay(20);
     pinMode(t.irq, INPUT);
   } else {
+    // The sleep path (PowerManager::sleepTouchController) holds INT LOW through deep sleep.
+    if (t.irq >= 0) gpio_hold_dis(static_cast<gpio_num_t>(t.irq));
     resetWithIntLevel(LOW);
     if (!probeCandidates()) {
       resetWithIntLevel(HIGH);
@@ -1945,6 +1947,17 @@ void InputManager::beginGt911() {
   }
 
   touchDataEnabled = (gt911Addr != 0);
+
+  // INT gating (pollGt911): the level INT takes while a frame is ready follows the trigger mode
+  // in the controller's configuration (0x804D bits 0-1: rising edge, falling edge, low level,
+  // high level). Without INT, or with the configuration unread, every update reads.
+  gt911IntActive = -1;
+  gt911IntMisses = 0;
+  uint8_t module = 0;
+  if (touchDataEnabled && t.irq >= 0 && gt911ReadReg(0x804D, &module, 1)) {
+    const uint8_t trigger = module & 0x03;
+    gt911IntActive = (trigger == 0 || trigger == 3) ? HIGH : LOW;
+  }
 #ifdef TOUCH_PROBE_DEBUG
   touchDebugPrintf(
       "[touch] GT911 probe: addr=0x%02X enabled=%d (sda=%d scl=%d "
@@ -1954,6 +1967,7 @@ void InputManager::beginGt911() {
 }
 
 bool InputManager::gt911ReadReg(const uint16_t reg, uint8_t* buf, const uint8_t len) {
+  BoardConfig::ScopedTouchBus bus;
   Wire.beginTransmission(gt911Addr);
   Wire.write(static_cast<uint8_t>(reg >> 8));
   Wire.write(static_cast<uint8_t>(reg & 0xFF));
@@ -1972,6 +1986,7 @@ bool InputManager::gt911ReadReg(const uint16_t reg, uint8_t* buf, const uint8_t 
 }
 
 void InputManager::gt911ClearStatus() {
+  BoardConfig::ScopedTouchBus bus;
   Wire.beginTransmission(gt911Addr);
   Wire.write(0x81);
   Wire.write(0x4E);
@@ -2226,6 +2241,18 @@ void InputManager::pollGt911(const unsigned long now) {
   if (gt911Addr == 0) {
     return;
   }
+  // With nothing down, read only when INT says a frame is ready, plus a safety read every
+  // GT911_SAFETY_READ_MS. A finger or the home key down: every update (the release and the
+  // hold timing need it). A safety read that finds a touch INT never showed counts against the
+  // gate; at two it is dropped and every update reads, as before.
+  bool safetyRead = false;
+  if (gt911IntActive >= 0 && !touchPressed && !touchHomeKeyDown) {
+    if (digitalRead(BoardConfig::ACTIVE.touch.irq) != gt911IntActive) {
+      if (now - gt911LastReadAt < GT911_SAFETY_READ_MS) return;
+      safetyRead = true;
+    }
+  }
+  gt911LastReadAt = now;
   uint8_t status = 0;
   if (!gt911ReadReg(0x814E, &status, 1)) {
     // Keep the last complete frame while the single-touch state remains
@@ -2263,6 +2290,7 @@ void InputManager::pollGt911(const unsigned long now) {
   touchHomeKeyDown = homeKeyDown;
 
   const uint8_t count = status & 0x0F;
+  if (safetyRead && (count > 0 || homeKeyDown) && ++gt911IntMisses >= 2) gt911IntActive = -1;
   if (count > 0) {
     // GT911 stores each contact in a contiguous 8-byte record at 0x8150. Read
     // the bounded records in one transaction so every stored contact comes

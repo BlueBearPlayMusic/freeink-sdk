@@ -30,7 +30,8 @@ bool readButton();
 
 // How long the panel drives a changed pixel on an ordinary (fast) refresh: 0 = quick (5 frames,
 // lighter blacks), 1 = normal (8), 2 = deep (11, the blackest and slowest). Kept in the board's
-// flash; the panel reads it once when it starts, so a new value takes effect at the next restart.
+// flash, which is the level the panel starts with; HalDisplay::setDriveStrength changes it at
+// run time (LgfxEpdDriver::setDriveStrength, which saves it here too).
 uint8_t inkStrength();
 void setInkStrength(uint8_t strength);
 

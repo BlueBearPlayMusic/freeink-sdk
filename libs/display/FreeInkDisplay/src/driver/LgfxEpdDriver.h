@@ -51,8 +51,18 @@ class LgfxEpdDriver : public PanelDriver {
   void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
   void cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) override;
 
+  // Drive strength: the board rebuilds its fast waveform (LgfxEpdConfig::rebuildFastLut) and the
+  // driver rewrites the bank Panel_EPD built from it, between refreshes; no restart.
+  bool supportsDriveStrength() const override { return _cfg.rebuildFastLut != nullptr; }
+  bool setDriveStrength(uint8_t level) override;
+  uint8_t driveStrength() const override { return _driveLevel; }
+  PanelStats lastStats() const override;
+  bool inkBusy() const override;
+  bool overlayCloseInPlace() const override { return true; }
+
  private:
   const LgfxEpdConfig& _cfg;
+  uint8_t _driveLevel;
 };
 
 PanelDriver& lgfxEpdDriver();

@@ -601,6 +601,26 @@ GrayscaleCapabilities FreeInkDisplay::grayscaleCapabilities(GrayscaleMode mode) 
 
 bool FreeInkDisplay::supportsAsyncGrayscaleBase() const { return grayscaleCapabilities().asyncBase; }
 
+bool FreeInkDisplay::supportsDriveStrength() const { return _driver && _driver->supportsDriveStrength(); }
+
+bool FreeInkDisplay::setDriveStrength(const uint8_t level) { return _driver && _driver->setDriveStrength(level); }
+
+uint8_t FreeInkDisplay::driveStrength() const {
+  return _driver ? _driver->driveStrength() : static_cast<uint8_t>(DriveStrength::Normal);
+}
+
+bool FreeInkDisplay::supportsGrayStrength() const { return _driver && _driver->supportsGrayStrength(); }
+
+bool FreeInkDisplay::setGrayStrength(const uint8_t level) { return _driver && _driver->setGrayStrength(level); }
+
+uint8_t FreeInkDisplay::grayStrength() const { return _driver ? _driver->grayStrength() : 0; }
+
+PanelStats FreeInkDisplay::panelStats() const { return _driver ? _driver->lastStats() : PanelStats{}; }
+
+bool FreeInkDisplay::inkBusy() const { return _driver && _driver->inkBusy(); }
+
+bool FreeInkDisplay::overlayCloseInPlace() const { return _driver && _driver->overlayCloseInPlace(); }
+
 bool FreeInkDisplay::refreshBusy() {
   // Does NOT clear the pending state on completion: the driver's post-waveform
   // work (X3 DTM1 sync) must run through displayFinish(). When this returns

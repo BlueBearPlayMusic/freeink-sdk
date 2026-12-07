@@ -73,7 +73,18 @@ uint8_t* allocPlane() {
   return p;
 }
 
-// One frame: rowMasks(y, dark, light) fills the 120-byte dark/light masks of row y.
+// Which rows the pass under way drives (non-zero) and which it clocks past. A frame used to
+// build and drive all 540 rows, about 30 us each before any of them changed; now a row that
+// changes nothing is clocked past in 5 us without being built, so a small change costs its own
+// rows plus 540 short gate pulses a frame.
+DRAM_ATTR uint8_t g_rowMap[kH];
+
+// One frame over the rows marked in g_rowMap: rowMasks(y, dark, light) fills the 120-byte
+// dark/light masks of a marked row y. A row's data is latched by the call after the one that
+// sends it, so the two rows after a marked one get a blank row (one drives the marked row, one
+// clears the latch) and so does row 0 (the latch holds whatever the last frame left); every
+// other unmarked row is clocked past with no data at all. With every row marked this is the
+// frame the driver has always sent.
 template <typename RowMasks>
 void runFrame(uint16_t ticks, RowMasks rowMasks) {
   uint8_t dark[kWb];
@@ -81,21 +92,63 @@ void runFrame(uint16_t ticks, RowMasks rowMasks) {
   Epd47Timing& t = epd47Timing();
   epd47_start_frame();
   for (uint16_t y = 0; y < kH; ++y) {
-    const uint32_t c0 = esp_cpu_get_cycle_count();
-    rowMasks(y, dark, light);
-    packRow(dark, light);
-    const uint32_t c1 = esp_cpu_get_cycle_count();
-    epd47_output_row(g_row, ticks);
-    const uint32_t c2 = esp_cpu_get_cycle_count();
-    t.lastComputeUs += (c1 - c0) / 240;
-    t.lastBusUs += (c2 - c1) / 240;
+    if (g_rowMap[y]) {
+      const uint32_t c0 = esp_cpu_get_cycle_count();
+      rowMasks(y, dark, light);
+      packRow(dark, light);
+      const uint32_t c1 = esp_cpu_get_cycle_count();
+      epd47_output_row(g_row, ticks);
+      const uint32_t c2 = esp_cpu_get_cycle_count();
+      t.lastComputeUs += (c1 - c0) / 240;
+      t.lastBusUs += (c2 - c1) / 240;
+    } else if (y == 0 || g_rowMap[y - 1] || (y >= 2 && g_rowMap[y - 2])) {
+      epd47_output_row(g_zeroRow, ticks);
+    } else {
+      epd47_skip_row();
+    }
   }
   epd47_output_row(g_zeroRow, ticks);
   epd47_end_frame();
 }
 
+// Marks every row (the clearing flash drives the whole panel).
+void markAllRows() { memset(g_rowMap, 1, sizeof(g_rowMap)); }
+
+inline bool rowIsZero(const uint8_t* row) { return memcmp(row, g_zeroRow, kWb) == 0; }
+
+// Marks the rows of [y0, y1) where `fb` differs from the glass or a grayscale pass left pixels
+// part-way (exactly the rows drawDifferential() has any pixel to drive in); the rest are clear.
+// Returns how many were marked.
+uint16_t markChangedRows(const uint8_t* fb, const uint16_t y0, const uint16_t y1) {
+  memset(g_rowMap, 0, sizeof(g_rowMap));
+  uint16_t n = 0;
+  for (uint16_t y = y0; y < y1; ++y) {
+    const uint32_t off = static_cast<uint32_t>(y) * kWb;
+    if (memcmp(fb + off, g_glass + off, kWb) != 0 || !rowIsZero(g_grayMask + off)) {
+      g_rowMap[y] = 1;
+      ++n;
+    }
+  }
+  return n;
+}
+
+// Marks the rows where either grayscale plane selects a pixel.
+uint16_t markGrayRows() {
+  memset(g_rowMap, 0, sizeof(g_rowMap));
+  uint16_t n = 0;
+  for (uint16_t y = 0; y < kH; ++y) {
+    const uint32_t off = static_cast<uint32_t>(y) * kWb;
+    if (!rowIsZero(g_lsb + off) || !rowIsZero(g_msb + off)) {
+      g_rowMap[y] = 1;
+      ++n;
+    }
+  }
+  return n;
+}
+
 void flash(uint8_t cycles) {
   const Epd47Timing& t = epd47Timing();
+  markAllRows();
   for (uint8_t c = 0; c < cycles; ++c) {
     for (uint8_t f = 0; f < t.flashFrames; ++f) {
       runFrame(t.flashTicks, [](uint16_t, uint8_t* d, uint8_t* l) {
@@ -114,9 +167,11 @@ void flash(uint8_t cycles) {
   memset(g_grayMask, 0x00, kPlaneBytes);
 }
 
-// Drive the glass to `fb`: pixels turning black (or leaving a gray) get dark
-// frames, pixels turning white get light frames, the rest are left alone.
-void drawDifferential(const uint8_t* fb) {
+// Drive the glass to `fb` over rows [y0, y1): pixels turning black (or leaving a gray) get
+// dark frames, pixels turning white get light frames, the rest are left alone. Only the rows
+// markChangedRows() marked are sent; the frame counts and row time of those rows are the same
+// whether one row changed or all of them.
+void drawDifferential(const uint8_t* fb, const uint16_t y0, const uint16_t y1) {
   const Epd47Timing& t = epd47Timing();
   const uint8_t frames = t.darkFrames > t.lightFrames ? t.darkFrames : t.lightFrames;
   for (uint8_t f = 0; f < frames; ++f) {
@@ -133,45 +188,6 @@ void drawDifferential(const uint8_t* fb) {
       }
     });
   }
-  memcpy(g_glass, fb, kPlaneBytes);
-  memset(g_grayMask, 0x00, kPlaneBytes);
-}
-
-// The same for rows [y0, y1) only: the other rows are clocked past without data, which
-// costs a few microseconds each against a row time of well over a hundred. A row's data is
-// latched by the call after the one that sends it, so two blank rows follow the window (one
-// to drive its last row, one to clear the latch) and a blank row opens the frame, and the
-// rows clocked past see no data at all.
-void drawDifferentialRows(const uint8_t* fb, const uint16_t y0, const uint16_t y1) {
-  const Epd47Timing& t = epd47Timing();
-  const uint8_t frames = t.darkFrames > t.lightFrames ? t.darkFrames : t.lightFrames;
-  uint8_t dark[kWb];
-  uint8_t light[kWb];
-  for (uint8_t f = 0; f < frames; ++f) {
-    const bool darkOn = f < t.darkFrames;
-    const bool lightOn = f < t.lightFrames;
-    epd47_start_frame();
-    for (uint16_t y = 0; y < kH; ++y) {
-      if (y >= y0 && y < y1) {
-        const uint32_t off = static_cast<uint32_t>(y) * kWb;
-        const uint8_t* n = fb + off;
-        const uint8_t* g = g_glass + off;
-        const uint8_t* m = g_grayMask + off;
-        for (uint16_t b = 0; b < kWb; ++b) {
-          dark[b] = darkOn ? static_cast<uint8_t>(~n[b] & (g[b] | m[b])) : 0;
-          light[b] = lightOn ? static_cast<uint8_t>(n[b] & (~g[b] | m[b])) : 0;
-        }
-        packRow(dark, light);
-        epd47_output_row(g_row, t.diffTicks);
-      } else if (y == 0 || y == y1 || y == y1 + 1) {
-        epd47_output_row(g_zeroRow, t.diffTicks);
-      } else {
-        epd47_skip_row();
-      }
-    }
-    epd47_output_row(g_zeroRow, t.diffTicks);
-    epd47_end_frame();
-  }
   const uint32_t off = static_cast<uint32_t>(y0) * kWb;
   const uint32_t len = static_cast<uint32_t>(y1 - y0) * kWb;
   memcpy(g_glass + off, fb + off, len);
@@ -186,6 +202,7 @@ void drawDifferentialRows(const uint8_t* fb, const uint16_t y0, const uint16_t y
 constexpr uint8_t kTestBands = 5;
 constexpr uint8_t kTestBandFrames[kTestBands][2] = {{0, 0}, {2, 1}, {3, 1}, {4, 2}, {5, 3}};
 
+// Over the rows markGrayRows() marked.
 void drawGray() {
   const Epd47Timing& t = epd47Timing();
   const bool bands = t.testBands != 0;
@@ -217,6 +234,50 @@ void drawGray() {
 
 }  // namespace
 #endif  // FREEINK_DRIVER_EPD47
+
+namespace {
+PanelStats g_stats;
+uint8_t g_driveLevel = static_cast<uint8_t>(DriveStrength::Normal);
+uint8_t g_grayLevel = 0;
+// Frames a changed pixel is driven, by drive strength (Quick, Normal, Deep): the same 5/8/11 as
+// the T5 S3 Pro's waveforms. Normal is the 8 the driver always used.
+constexpr uint8_t kDriveFrames[kDriveStrengthLevels] = {5, 8, 11};
+// Far and near gray frames by smoothing strength (Light .. Strongest).
+constexpr uint8_t kGrayFrames[kGrayStrengthLevels][2] = {{2, 1}, {3, 1}, {4, 2}, {5, 3}};
+
+#if FREEINK_DRIVER_EPD47
+void recordRefresh(const PanelStatsMode mode, const uint32_t ms, const uint32_t rows) {
+  g_stats.count++;
+  g_stats.mode = mode;
+  g_stats.blockedMs = ms;
+  g_stats.inkMs = ms;  // blocking: the ink has stopped when display() returns
+  g_stats.rowsDriven = rows;
+  g_stats.rowsTotal = BoardConfig::ACTIVE.displayHeight;
+}
+#endif
+}  // namespace
+
+bool Epd47Driver::setDriveStrength(const uint8_t level) {
+  if (level >= kDriveStrengthLevels) return false;
+  g_driveLevel = level;
+  epd47Timing().darkFrames = kDriveFrames[level];
+  epd47Timing().lightFrames = kDriveFrames[level];
+  return true;
+}
+
+uint8_t Epd47Driver::driveStrength() const { return g_driveLevel; }
+
+bool Epd47Driver::setGrayStrength(const uint8_t level) {
+  if (level >= kGrayStrengthLevels) return false;
+  g_grayLevel = level;
+  epd47Timing().grayFarFrames = kGrayFrames[level][0];
+  epd47Timing().grayNearFrames = kGrayFrames[level][1];
+  return true;
+}
+
+uint8_t Epd47Driver::grayStrength() const { return g_grayLevel; }
+
+PanelStats Epd47Driver::lastStats() const { return g_stats; }
 
 PanelGeometry Epd47Driver::geometry() const {
   const uint16_t w = BoardConfig::ACTIVE.displayWidth;
@@ -251,16 +312,23 @@ void Epd47Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
   // Nothing is known about the glass before the first refresh, so that one cleans.
   if (!g_glassKnown) mode = RefreshMode::Full;
   const uint32_t started = millis();
-  epd47_power_on();
   Epd47Timing& t = epd47Timing();
   t.lastComputeUs = 0;
   t.lastBusUs = 0;
-  if (mode == RefreshMode::Full) flash(t.flashCyclesFull);
-  if (mode == RefreshMode::Half) flash(t.flashCyclesHalf);
-  drawDifferential(fb);
-  epd47_power_off();
+  uint16_t rows = mode == RefreshMode::Fast ? markChangedRows(fb, 0, kH) : 0;
+  // A fast refresh with nothing to change leaves the rails down.
+  if (mode != RefreshMode::Fast || rows > 0) {
+    epd47_power_on();
+    if (mode == RefreshMode::Full) flash(t.flashCyclesFull);
+    if (mode == RefreshMode::Half) flash(t.flashCyclesHalf);
+    // After a flash the glass is white: what changes now is every row with ink.
+    if (mode != RefreshMode::Fast) rows = markChangedRows(fb, 0, kH);
+    if (rows > 0) drawDifferential(fb, 0, kH);
+    epd47_power_off();
+  }
   g_glassKnown = true;
   t.lastRefreshMs = millis() - started;
+  recordRefresh(static_cast<PanelStatsMode>(mode), t.lastRefreshMs, rows);
 #else
   (void)fb;
   (void)mode;
@@ -279,10 +347,14 @@ void Epd47Driver::displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* p
   }
   const uint32_t started = millis();
   const uint16_t y1 = static_cast<uint16_t>(y + h > kH ? kH : y + h);
-  epd47_power_on();
-  drawDifferentialRows(fb, y, y1);
-  epd47_power_off();
+  const uint16_t rows = markChangedRows(fb, y, y1);
+  if (rows > 0) {
+    epd47_power_on();
+    drawDifferential(fb, y, y1);
+    epd47_power_off();
+  }
   epd47Timing().lastRefreshMs = millis() - started;
+  recordRefresh(PanelStatsMode::Window, epd47Timing().lastRefreshMs, rows);
 #else
   display(bus, fb, prev, RefreshMode::Fast, turnOff);
 #endif
@@ -332,10 +404,15 @@ void Epd47Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, cons
 #if FREEINK_DRIVER_EPD47
   if (!g_glassKnown || !g_lsb || !g_msb) return;
   const uint32_t started = millis();
-  epd47_power_on();
-  drawGray();
-  epd47_power_off();
+  const uint16_t rows = markGrayRows();
+  if (rows > 0) {
+    epd47_power_on();
+    drawGray();
+    epd47_power_off();
+  }
   epd47Timing().lastGrayMs = millis() - started;
+  g_stats.grayMs = epd47Timing().lastGrayMs;
+  g_stats.grayRows = rows;
 #endif
 }
 

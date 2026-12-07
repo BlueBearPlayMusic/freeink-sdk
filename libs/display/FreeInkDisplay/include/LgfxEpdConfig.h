@@ -59,6 +59,14 @@ struct LgfxEpdConfig {
   // behaviour exactly: Half and Full both take the clean bank, with no
   // normalizing pass.
   bool cleanBankNeedsFreshBackground = false;
+
+  // Drive strength (PanelTuning.h DriveStrength) at run time. When set, the board rebuilds the
+  // waveform lutFast points at for `level` (in place, ending in 0u) and returns its steps; the
+  // driver then rewrites the fast bank Panel_EPD built from it. lutFastStep (and lutFastestStep
+  // when it shares the array) must be the LONGEST of the levels: the bank keeps the size it was
+  // built with. driveStrength is the level lutFast holds at begin().
+  size_t (*rebuildFastLut)(uint8_t level) = nullptr;
+  uint8_t driveStrength = 1;
 };
 
 }  // namespace freeink

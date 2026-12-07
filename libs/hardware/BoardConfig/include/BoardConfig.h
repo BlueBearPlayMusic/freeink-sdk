@@ -2102,6 +2102,28 @@ constexpr BoardProfile DEFAULT_DEVICE = XTEINK_X4;
 // own hardware detection, before any pin is used.
 inline BoardProfile ACTIVE = DEFAULT_DEVICE;
 
+// Guard for the touch controller's I2C bus on boards where another task drives other parts on it
+// (the T5 S3 Pro: the panel task switches the PCA9535 and TPS65185 there). The board registers it
+// (InputManager::setTouchBusLock); InputManager and PowerManager hold it around every touch
+// transfer. Unset (the default) costs nothing.
+struct TouchBusLock {
+  void (*lock)() = nullptr;
+  void (*unlock)() = nullptr;
+};
+inline TouchBusLock touchBusLock;
+
+class ScopedTouchBus {
+ public:
+  ScopedTouchBus() {
+    if (touchBusLock.lock) touchBusLock.lock();
+  }
+  ~ScopedTouchBus() {
+    if (touchBusLock.unlock) touchBusLock.unlock();
+  }
+  ScopedTouchBus(const ScopedTouchBus&) = delete;
+  ScopedTouchBus& operator=(const ScopedTouchBus&) = delete;
+};
+
 inline void holdPowerRails();  // defined below; used by selectDevice()
 
 // Set ACTIVE to one of the devices compiled into this build. Returns false (and

@@ -15,6 +15,7 @@
 #include <Arduino.h>
 
 #include "../../include/GrayscaleCapabilities.h"
+#include "../../include/PanelTuning.h"
 #include "../bus/EpdBus.h"
 
 namespace freeink {
@@ -271,6 +272,33 @@ class PanelDriver {
     (void)enabled;
     (void)data;
   }
+
+  // --- tuning and statistics (PanelTuning.h; unsupported by default) ---
+  // Drive strength (DriveStrength levels): how many frames an ordinary refresh drives a changed
+  // pixel. Takes effect from the next refresh; set*() returns false where the panel has no such
+  // knob or the level is out of range.
+  virtual bool supportsDriveStrength() const { return false; }
+  virtual bool setDriveStrength(uint8_t level) {
+    (void)level;
+    return false;
+  }
+  virtual uint8_t driveStrength() const { return static_cast<uint8_t>(DriveStrength::Normal); }
+  // Grayscale strength (0 .. kGrayStrengthLevels-1): how far a smoothing pass moves its pixels.
+  virtual bool supportsGrayStrength() const { return false; }
+  virtual bool setGrayStrength(uint8_t level) {
+    (void)level;
+    return false;
+  }
+  virtual uint8_t grayStrength() const { return 0; }
+  virtual PanelStats lastStats() const { return {}; }
+  // True while ink may still be moving after display() returned (panels that return before the
+  // waveform ends). A host must not power the chip down under it.
+  virtual bool inkBusy() const { return false; }
+  // True when every refresh is computed against the driver's own copy of the glass (raw-parallel
+  // panels with no controller RAM), so a frame put back in the framebuffer after an overlay goes
+  // out as an ordinary fast refresh. False where the controller holds the baseline (SSD1677 RED
+  // RAM and the like): hosts re-render instead.
+  virtual bool overlayCloseInPlace() const { return false; }
 };
 
 }  // namespace freeink

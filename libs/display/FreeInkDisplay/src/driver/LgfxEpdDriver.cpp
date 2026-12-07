@@ -34,6 +34,32 @@ namespace freeink {
 #if FREEINK_DRIVER_LGFX_EPD
 namespace {
 
+// The ink of the last push: when it was handed to the panel task, and when that task finished
+// driving it (it powers the rails down then: FreeInkBusEPD::powerControl(false), on its core).
+// A fast refresh returns before then; this is what says the ink is still moving.
+volatile bool g_inkPending = false;
+volatile uint32_t g_inkStartAt = 0;
+volatile uint32_t g_inkDoneAt = 0;
+bool g_inkIsGray = false;          // the last push was a grayscale overlay
+bool g_inkAccounted = true;        // its time is in g_baseInkMs / g_grayInkMs
+uint32_t g_baseInkMs = 0;          // the last B/W push, from hand-over to the rails going down (0 = moving)
+uint32_t g_grayInkMs = 0;          // the same for the last grayscale overlay
+uint32_t g_grayRows = 0;           // rows the last overlay had gray pixels in
+bool g_lastDisplayPushed = false;  // the last display() handed anything over (a fast one may not)
+bool g_begun = false;              // begin() has set the panel up
+
+// Files the finished push's time under the base or the overlay, once the panel task is done.
+void accountInk() {
+  if (g_inkPending || g_inkAccounted) return;
+  const uint32_t ms = g_inkDoneAt - g_inkStartAt;
+  if (g_inkIsGray) {
+    g_grayInkMs = ms;
+  } else {
+    g_baseInkMs = ms;
+  }
+  g_inkAccounted = true;
+}
+
 // Set from the active config in begin(), read by the bus subclass below. The
 // driver is a singleton (one panel), so a file-scope pointer is fine and mirrors
 // how M5GFX/LovyanGFX use global device objects.
@@ -53,6 +79,10 @@ class FreeInkBusEPD : public lgfx::Bus_EPD {
   }
 
   bool powerControl(const bool powerOn) override {
+    if (!powerOn && g_inkPending) {
+      g_inkDoneAt = millis();
+      g_inkPending = false;
+    }
     if (_pwr_on == powerOn) return true;
     const bool hooked = g_hooks && (powerOn ? g_hooks->powerOn != nullptr : g_hooks->powerOff != nullptr);
     if (!hooked) return lgfx::Bus_EPD::powerControl(powerOn);
@@ -121,12 +151,51 @@ class FreeInkLgfxEpd : public lgfx::LGFX_Device {
     setPanel(&_panel);
   }
 
+  lgfx::Panel_EPD& panel() { return _panel; }
+
  private:
   FreeInkBusEPD _bus;
   lgfx::Panel_EPD _panel;
 };
 
 FreeInkLgfxEpd g_dev;
+
+// Panel_EPD builds its waveform table once (init) and keeps it, with the bank offsets, private.
+// An explicit template instantiation may name a private member ([temp.spec] p6 of C++17), which
+// is how the two pointers-to-member below are taken without changing the library.
+struct LutTableMember {
+  using type = uint8_t* lgfx::Panel_EPD::*;
+  static inline type ptr = nullptr;
+};
+struct LutOffsetMember {
+  using type = uint8_t (lgfx::Panel_EPD::*)[6];
+  static inline type ptr = nullptr;
+};
+template <typename Member, typename Member::type M>
+struct TakeMember {
+  static inline const bool taken = (Member::ptr = M, true);
+};
+template struct TakeMember<LutTableMember, &lgfx::Panel_EPD::_lut_2pixel>;
+template struct TakeMember<LutOffsetMember, &lgfx::Panel_EPD::_lut_offset_table>;
+
+// Rewrite bank `mode` of the built table from `lut` (`steps` words), as Panel_EPD::init_intenal()
+// builds it: each 256-byte step maps a pair of 4-bit levels to their two 2-bit drives. Only the
+// words up to the waveform's 0u end are ever read, so a shorter waveform in a bank built for a
+// longer one is complete. The panel must be idle (the caller waits for it).
+bool rewriteBank(const lgfx::epd_mode::epd_mode_t mode, const uint32_t* lut, const size_t steps) {
+  if (!LutTableMember::ptr || !LutOffsetMember::ptr || !lut) return false;
+  lgfx::Panel_EPD& panel = g_dev.panel();
+  uint8_t* table = panel.*LutTableMember::ptr;
+  if (!table) return false;
+  uint8_t* dst = table + (static_cast<size_t>((panel.*LutOffsetMember::ptr)[mode]) << 8);
+  for (size_t step = 0; step < steps; ++step) {
+    const uint32_t lu = lut[step];
+    for (int lv = 0; lv < 256; ++lv) {
+      *dst++ = static_cast<uint8_t>((((lu >> ((lv >> 4) << 1)) & 3) << 2) + ((lu >> ((lv & 15) << 1)) & 3));
+    }
+  }
+  return true;
+}
 
 // Set from the active config in begin(); see
 // LgfxEpdConfig::cleanBankNeedsFreshBackground for the panel property it names.
@@ -144,18 +213,30 @@ bool g_noDriveBankAvailable = false;
 // a second flag that could disagree with it.
 bool lastPushUsedCleanBank();
 
+// Whether the board put a Half waveform in the quality slot (LgfxEpdConfig::lutQuality). Set in
+// begin().
+bool g_halfBank = false;
+
 // Which LovyanGFX bank each of our three refresh modes goes out under.
 //
-// Half and Full both take the clean bank, and neither is ever downgraded: they
-// are the modes whose purpose is to scrub, and a host spends them on exactly the
-// transitions where a differential refresh is the wrong answer. Where the panel
-// needs the background made fresh first, normalizeForCleanBank() does that
-// without changing which bank the refresh itself uses.
+// Full takes the clean bank and is never downgraded: it is the mode whose purpose
+// is to scrub, and a host spends it on exactly the transitions where a
+// differential refresh is the wrong answer. Where the panel needs the background
+// made fresh first, normalizeForCleanBank() does that without changing which bank
+// the refresh itself uses.
+//
+// Half takes the quality bank when the board fills it (a lighter scrub: after a
+// fast refresh it re-drives every pixel through the eraser and its waveform, as
+// Full does, but without Full's idle tail and without waiting for the ink; after
+// another Half or Full only the pixels that change), and the clean bank otherwise.
 lgfx::epd_mode::epd_mode_t epdModeFor(RefreshMode m) {
   switch (m) {
     case RefreshMode::Full:
-    case RefreshMode::Half: return lgfx::epd_mode::epd_text;
-    default: return lgfx::epd_mode::epd_fast;
+      return lgfx::epd_mode::epd_text;
+    case RefreshMode::Half:
+      return g_halfBank ? lgfx::epd_mode::epd_quality : lgfx::epd_mode::epd_text;
+    default:
+      return lgfx::epd_mode::epd_fast;
   }
 }
 
@@ -234,16 +315,19 @@ void fillCanvasBW(const uint8_t* fb) {
 // pushSprite(), so it IS the base. Reading it instead of a caller-supplied pointer
 // removes the ambiguity rather than relying on the caller to resolve it.
 void overlayCanvasGray() {
+  g_grayRows = 0;
   if (!g_canvas || !g_lsb || !g_msb) return;
   auto* dst = static_cast<uint8_t*>(g_canvas->getBuffer());
   if (!dst) return;
   for (uint16_t y = 0; y < g_h; ++y) {
+    bool grayRow = false;
     const uint8_t* lrow = g_lsb + static_cast<uint32_t>(y) * g_wb;
     const uint8_t* mrow = g_msb + static_cast<uint32_t>(y) * g_wb;
     uint8_t* drow = dst + static_cast<uint32_t>(y) * g_w;
     for (uint16_t bx = 0; bx < g_wb; ++bx) {
       const uint8_t l = lrow[bx], m = mrow[bx];
       if ((l | m) == 0) continue;  // no selector bits in this byte — leave the B/W run alone
+      grayRow = true;
       for (uint8_t bit = 0; bit < 8; ++bit) {
         const uint8_t mask = 0x80 >> bit;
         const bool lb = (l & mask) != 0, mb = (m & mask) != 0;
@@ -251,6 +335,7 @@ void overlayCanvasGray() {
         drow[bx * 8 + bit] = mb && !lb ? kGrayLight : kGrayDark;
       }
     }
+    if (grayRow) ++g_grayRows;
   }
 }
 
@@ -267,9 +352,19 @@ bool lastPushUsedCleanBank() { return g_lastBaseEpdMode == lgfx::epd_mode::epd_t
 // returns as soon as the panel task has the frame (it keeps its own copy), so the host goes on to
 // the next touch and the next frame while the ink is still moving. Whatever touches the panel
 // next waits for it first.
-void pushCanvas(lgfx::epd_mode::epd_mode_t epdMode, bool settle) {
+void pushCanvas(lgfx::epd_mode::epd_mode_t epdMode, bool settle, bool gray = false) {
   if (!g_canvas) return;
   g_dev.waitDisplay();
+  accountInk();
+  if (gray) {
+    g_grayInkMs = 0;
+  } else {
+    g_baseInkMs = 0;
+  }
+  g_inkIsGray = gray;
+  g_inkAccounted = false;
+  g_inkStartAt = millis();
+  g_inkPending = true;
   g_dev.setEpdMode(epdMode);
   const uint32_t from = millis();
   g_canvas->pushSprite(0, 0);  // commits to the panel; Panel_EPD runs the refresh
@@ -327,12 +422,12 @@ void normalizeForCleanBank() {
 
 }  // namespace freeink
 
-// True while a fast refresh may still be driving the panel (it returns before the ink has
-// settled): a host must not put the chip to sleep under it. By the clock, since the panel class
-// keeps its own flag to itself; a refresh is over well inside this.
+// True while a refresh that returned early may still be driving the panel: a host must not put
+// the chip to sleep under it. Until the panel task powers the rails down after its last frame
+// (with a 5 s bound, should that never be seen).
 extern "C" bool freeink_epd_busy() {
 #if FREEINK_DRIVER_LGFX_EPD
-  return freeink::g_pushedAt != 0 && millis() - freeink::g_pushedAt < 1500;
+  return freeink::g_inkPending && millis() - freeink::g_inkStartAt < 5000;
 #else
   return false;
 #endif
@@ -340,7 +435,41 @@ extern "C" bool freeink_epd_busy() {
 
 namespace freeink {
 
-LgfxEpdDriver::LgfxEpdDriver(const LgfxEpdConfig& cfg) : _cfg(cfg) {}
+LgfxEpdDriver::LgfxEpdDriver(const LgfxEpdConfig& cfg) : _cfg(cfg), _driveLevel(cfg.driveStrength) {}
+
+bool LgfxEpdDriver::inkBusy() const { return freeink_epd_busy(); }
+
+bool LgfxEpdDriver::setDriveStrength(const uint8_t level) {
+  if (!_cfg.rebuildFastLut || level >= kDriveStrengthLevels) return false;
+#if FREEINK_DRIVER_LGFX_EPD
+  if (g_begun) g_dev.waitDisplay();  // the panel task reads the table while it drives
+  const size_t steps = _cfg.rebuildFastLut(level);
+  if (steps > _cfg.lutFastStep) return false;  // longer than the bank: cannot happen with a correct config
+  if (g_begun) {
+    if (!rewriteBank(lgfx::epd_mode::epd_fast, _cfg.lutFast, steps)) return false;
+    if (_cfg.lutFastest == _cfg.lutFast) rewriteBank(lgfx::epd_mode::epd_fastest, _cfg.lutFastest, steps);
+  }
+#endif
+  _driveLevel = level;
+  return true;
+}
+
+PanelStats LgfxEpdDriver::lastStats() const {
+  PanelStats s;
+#if FREEINK_DRIVER_LGFX_EPD
+  accountInk();
+  s.count = freeink_epd_refreshes;
+  if (s.count == 0) return s;
+  s.mode = static_cast<PanelStatsMode>(freeink_epd_last_mode);
+  s.blockedMs = freeink_epd_last_ms;
+  s.inkMs = g_lastDisplayPushed ? g_baseInkMs : 0;  // 0 while it is still moving
+  s.rowsDriven = freeink_epd_rows;
+  s.rowsTotal = g_h;
+  s.grayMs = g_grayInkMs;
+  s.grayRows = g_grayRows;
+#endif
+  return s;
+}
 
 PanelGeometry LgfxEpdDriver::geometry() const {
   const uint16_t w = BoardConfig::ACTIVE.displayWidth;
@@ -359,7 +488,9 @@ void LgfxEpdDriver::begin(EpdBus& bus) {
   g_dev.setEpdMode(lgfx::epd_mode::epd_fast);
   g_cleanBankNeedsFreshBackground = _cfg.cleanBankNeedsFreshBackground;
   g_noDriveBankAvailable = _cfg.lutFastest != nullptr && _cfg.lutFastestStep == 1 && _cfg.lutFastest[0] == 0u;
+  g_halfBank = _cfg.lutQuality != nullptr && _cfg.lutQualityStep > 0;
   allocCanvas(BoardConfig::ACTIVE.displayWidth, BoardConfig::ACTIVE.displayHeight);
+  g_begun = true;
 #endif
 }
 
@@ -398,6 +529,7 @@ void LgfxEpdDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev,
       pushCanvas(epdMode, false);
       g_dev.clearClipRect();
     }
+    g_lastDisplayPushed = y0 >= 0;
     freeink_epd_rows = y0 < 0 ? 0 : static_cast<uint32_t>(y1 - y0 + 1);
   } else {
     fillCanvasBW(fb);  // expand the 1-bpp frame into the gray canvas
@@ -410,6 +542,7 @@ void LgfxEpdDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev,
     if (epdMode == lgfx::epd_mode::epd_text) normalizeForCleanBank();
     g_lastBaseEpdMode = epdMode;
     pushCanvas(g_lastBaseEpdMode, epdMode == lgfx::epd_mode::epd_text);
+    g_lastDisplayPushed = true;
     freeink_epd_rows = g_h;
   }
   if (turnOff) {
@@ -476,7 +609,7 @@ void LgfxEpdDriver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, co
   // while display() maps HALF/FULL to epd_text, so a page refreshed with either
   // of those flashed when its AA pass ran.
   g_grayPushed = true;
-  pushCanvas(g_lastBaseEpdMode, g_lastBaseEpdMode == lgfx::epd_mode::epd_text);
+  pushCanvas(g_lastBaseEpdMode, g_lastBaseEpdMode == lgfx::epd_mode::epd_text, true);
   if (turnOff) {
     g_dev.waitDisplay();
     g_dev.sleep();

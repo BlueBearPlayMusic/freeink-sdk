@@ -37,16 +37,43 @@ constexpr uint32_t kFastLut[] = {
     0u,
 };
 
+// Half refresh (the quality slot; LgfxEpdDriver::epdModeFor): LovyanGFX's own clean waveform
+// (lut_text, which Full uses) without its sixteen closing frames that drive nothing. The pixels
+// it drives get the same pulses as under Full; Half just ends sooner and does not wait for them.
+constexpr uint32_t kHalfLut[] = {
+    LUT_MAKE(2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1),
+    LUT_MAKE(2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1),
+    LUT_MAKE(2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1),
+    LUT_MAKE(2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 1),
+    LUT_MAKE(2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 1),
+    LUT_MAKE(1, 2, 2, 1, 1, 1, 1, 1, 3, 3, 1, 1, 3, 3, 1, 2),
+    LUT_MAKE(1, 3, 3, 1, 1, 1, 1, 3, 3, 1, 1, 1, 1, 3, 1, 2),
+    LUT_MAKE(1, 3, 3, 1, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2),
+    LUT_MAKE(3, 1, 3, 2, 2, 2, 1, 1, 1, 2, 2, 1, 1, 1, 2, 3),
+    LUT_MAKE(1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2),
+    LUT_MAKE(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2),
+    LUT_MAKE(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 2),
+    ~0u,
+    0u,
+};
+
 #undef LUT_MAKE
 
-// The waveform for a chosen ink strength, built from the one above: its first two frames (which
+// The waveform for a chosen ink strength, built from kFastLut: its first two frames (which
 // carry the gray nudges) and then as many plain drive frames as the strength asks for. Quick also
 // turns the second frame of a black or white pixel from the opposing pre-pulse into drive, as
 // LovyanGFX's own fastest waveform has it, so that five frames still reach the rail.
+//
+// The panel builds its banks once, sized by the config's step count, so that count is the longest
+// waveform's (Deep) and a shorter one is padded with 0u; LgfxEpdDriver::setDriveStrength rewrites
+// the bank from g_lut when the level changes (rebuildLut).
 constexpr uint8_t kDriveFrames[] = {3, 6, 9};
+constexpr size_t kMaxLutSteps = 2 + 9 + 2;
 uint32_t g_lut[16];
+static_assert(kMaxLutSteps <= sizeof(g_lut) / sizeof(g_lut[0]), "g_lut holds the Deep waveform");
 
 size_t buildLut(const uint8_t strength) {
+  for (uint32_t& word : g_lut) word = 0u;
   size_t n = 0;
   g_lut[n++] = kFastLut[0];
   uint32_t second = kFastLut[1];
@@ -55,6 +82,15 @@ size_t buildLut(const uint8_t strength) {
   for (uint8_t i = 0; i < kDriveFrames[strength]; ++i) g_lut[n++] = kFastLut[2];
   g_lut[n++] = ~0u;
   g_lut[n++] = 0u;
+  return n;
+}
+
+// LgfxEpdConfig::rebuildFastLut: the waveform for `strength`, kept in the board's store too, which
+// is what the panel starts with after a restart.
+size_t rebuildLut(uint8_t strength) {
+  if (strength > 2) strength = 1;
+  const size_t n = buildLut(strength);
+  if (BoardT5S3::inkStrength() != strength) BoardT5S3::setInkStrength(strength);
   return n;
 }
 
@@ -197,7 +233,9 @@ bool epdPowerOn() {
 namespace freeink {
 
 const LgfxEpdConfig& lilygoT5S3LgfxConfig() {
-  static const size_t lutSteps = buildLut(BoardT5S3::inkStrength());
+  static const uint8_t bootStrength = BoardT5S3::inkStrength();
+  static const size_t lutSteps = buildLut(bootStrength);
+  (void)lutSteps;
   static const LgfxEpdConfig cfg = {
       {EP_D0, EP_D1, EP_D2, EP_D3, EP_D4, EP_D5, EP_D6, EP_D7},
       EP_STH,
@@ -221,14 +259,17 @@ const LgfxEpdConfig& lilygoT5S3LgfxConfig() {
       8,
       0,
       {&prepareEpdPower, &epdPowerOn, &epdPowerOff},
-      nullptr,
-      0,
+      kHalfLut,
+      sizeof(kHalfLut) / sizeof(kHalfLut[0]),
       nullptr,
       0,
       g_lut,
-      static_cast<uint8_t>(lutSteps),
+      kMaxLutSteps,
       g_lut,
-      static_cast<uint8_t>(lutSteps),
+      kMaxLutSteps,
+      false,
+      &rebuildLut,
+      bootStrength,
   };
   return cfg;
 }

@@ -9,9 +9,7 @@
 #if FREEINK_DEVICE_WS397
 #include <Axp2101.h>
 #endif
-#if FREEINK_DEVICE_T547
 #include <Wire.h>
-#endif
 
 namespace freeink {
 namespace {
@@ -120,26 +118,35 @@ void PowerManager::powerDownRailsForSleep() {
 }
 
 bool PowerManager::sleepTouchController() {
-#if FREEINK_DEVICE_T547
-  // The T5 4.7" touch overlay has no rail switch and no reset line, so an awake GT911
-  // would keep scanning (about 3 mA) all through deep sleep. INT has to be LOW when
-  // the sleep command lands and stay LOW for as long as it should sleep (a HIGH on
-  // INT is the wake signal), hence the pad hold; the boot path releases it.
+  // A GT911 whose supply stays up through deep sleep (no touch rail switch: the T5 4.7" overlay,
+  // the T5 S3 Pro on the main 3.3 V) would keep scanning (about 3 mA) all night. Boards with a
+  // touch rail (powerEnable) have it cut above instead. INT has to be LOW when the sleep command
+  // lands and stay LOW for as long as it should sleep (a HIGH on INT, or a reset, is the wake
+  // signal), hence the pad hold; the boot path (InputManager::beginGt911) releases it. The
+  // command goes to both of the controller's addresses (one answers).
   const auto& t = BoardConfig::ACTIVE.touch;
-  if (t.controller != BoardConfig::TouchController::Gt911 || t.irq < 0 || t.i2cAddress == 0) return false;
+  if (t.controller != BoardConfig::TouchController::Gt911 || t.irq < 0 || t.powerEnable >= 0) return false;
+  const uint8_t addrs[2] = {t.i2cAddress, t.i2cAddressAlt};
+  if (addrs[0] == 0 && addrs[1] == 0) return false;
+  BoardConfig::ScopedTouchBus bus;
   holdRailOff(t.irq, LOW);
   delay(5);
-  Wire.beginTransmission(t.i2cAddress);
-  Wire.write(0x80);  // command register 0x8040
-  Wire.write(0x40);
-  Wire.write(0x05);  // screen off / sleep
-  Wire.endTransmission();
+  for (const uint8_t a : addrs) {
+    if (a == 0) continue;
+    Wire.beginTransmission(a);
+    Wire.write(0x80);  // command register 0x8040
+    Wire.write(0x40);
+    Wire.write(0x05);  // screen off / sleep
+    Wire.endTransmission();
+  }
   delay(60);
-  Wire.beginTransmission(t.i2cAddress);
-  return Wire.endTransmission() != 0;  // a sleeping GT911 no longer answers
-#else
-  return false;
-#endif
+  bool quiet = true;  // a sleeping GT911 no longer answers
+  for (const uint8_t a : addrs) {
+    if (a == 0) continue;
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) quiet = false;
+  }
+  return quiet;
 }
 
 void PowerManager::deepSleep() {

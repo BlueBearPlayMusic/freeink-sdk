@@ -18,6 +18,7 @@
 
 #include "../src/bus/EpdBus.h"
 #include "GrayscaleCapabilities.h"
+#include "PanelTuning.h"
 
 namespace freeink {
 
@@ -76,6 +77,20 @@ class FreeInkDisplay {
   // force one full afterward to scrub any ghost. No-op on panels without the
   // periodic-full cadence (currently the EEGO A4's UC8279C driver).
   void setHoldPeriodicFullRefresh(bool hold);
+
+  // Panel tuning and refresh figures (PanelTuning.h; see PanelDriver). False / defaults until
+  // begin() has selected a driver, and on panels without the knob.
+  bool supportsDriveStrength() const;
+  bool setDriveStrength(uint8_t level);
+  uint8_t driveStrength() const;
+  bool supportsGrayStrength() const;
+  bool setGrayStrength(uint8_t level);
+  uint8_t grayStrength() const;
+  PanelStats panelStats() const;
+  // True while a refresh that returned early may still be moving ink.
+  bool inkBusy() const;
+  // See PanelDriver::overlayCloseInPlace.
+  bool overlayCloseInPlace() const;
 
   void begin();
 

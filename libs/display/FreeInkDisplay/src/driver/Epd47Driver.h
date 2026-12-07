@@ -72,6 +72,18 @@ class Epd47Driver : public PanelDriver {
   void writeGrayscalePlaneStrip(EpdBus& bus, GrayPlane plane, const uint8_t* rows, uint16_t yStart,
                                 uint16_t numRows) override;
   void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
+
+  // Drive strength: 5 / 8 / 11 frames for a changed pixel. Gray strength: the far/near frames of
+  // the smoothing pass (Light 2/1 .. Strongest 5/3). Both live in Epd47Timing (the serial
+  // command may still set the frames directly).
+  bool supportsDriveStrength() const override { return true; }
+  bool setDriveStrength(uint8_t level) override;
+  uint8_t driveStrength() const override;
+  bool supportsGrayStrength() const override { return true; }
+  bool setGrayStrength(uint8_t level) override;
+  uint8_t grayStrength() const override;
+  PanelStats lastStats() const override;
+  bool overlayCloseInPlace() const override { return true; }
 };
 
 PanelDriver& epd47Driver();

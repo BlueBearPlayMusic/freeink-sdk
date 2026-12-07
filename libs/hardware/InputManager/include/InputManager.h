@@ -25,6 +25,13 @@ class InputManager {
   // Call regularly from the main loop to update button and touch edge state.
   void update();
 
+  // The board's guard for the touch controller's I2C bus (BoardConfig::TouchBusLock), for boards
+  // whose touch shares the bus with parts another task drives. Recursive locks are fine.
+  static void setTouchBusLock(void (*lock)(), void (*unlock)()) {
+    BoardConfig::touchBusLock.lock = lock;
+    BoardConfig::touchBusLock.unlock = unlock;
+  }
+
   // A tap of [buttonIndex] (BTN_*) from elsewhere (a phone remote): the next update()
   // reports it pressed and released. Call from the task that runs update().
   void injectTap(uint8_t buttonIndex);
@@ -394,6 +401,13 @@ class InputManager {
 
   bool touchDataEnabled = false;         // I2C up, controller present
   uint8_t gt911Addr = 0;                 // resolved GT911 address (0 until probed)
+  // GT911 reads gated on its INT line (pollGt911): the level INT shows while it has a frame
+  // (-1: not gated, every update reads), when the last read was, and how often an idle-time
+  // safety read found a touch INT had not shown (two and the gate is dropped).
+  int8_t gt911IntActive = -1;
+  unsigned long gt911LastReadAt = 0;
+  uint8_t gt911IntMisses = 0;
+  static constexpr unsigned long GT911_SAFETY_READ_MS = 100;
   unsigned long touchIrqPulseUntil = 0;  // synthesized-confirm window after a press
   unsigned long touchReadAt = 0;         // next scheduled I2C poll
   unsigned long touchReleaseAt = 0;
